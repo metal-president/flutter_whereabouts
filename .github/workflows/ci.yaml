@@ -8,8 +8,10 @@ on:
 permissions:
   contents: read
 
-# Every job runs on Flutter stable (the version pinned in .fvmrc) and on the
-# latest beta, to catch breaking changes early.
+# Every job runs on Flutter stable (the version pinned in .fvmrc). The
+# analysis and the Android build with Google Play services also run on the
+# latest beta, to catch breaking changes early; the iOS build on beta runs
+# weekly (weekly.yaml).
 
 jobs:
   # Whether this pull request changes more than documentation.
@@ -61,9 +63,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: [stable, beta]
-        # true: with Google Play services (default); false: without.
-        gms: [true, false]
+        # gms true: with Google Play services (default); false: without.
+        include:
+          - { channel: stable, gms: true }
+          - { channel: stable, gms: false }
+          - { channel: beta, gms: true }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,7 +93,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: [stable, beta]
+        channel: [stable]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,7 +132,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: [stable, beta]
+        channel: [stable]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.CODE == 'true'

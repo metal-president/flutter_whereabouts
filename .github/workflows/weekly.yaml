@@ -1,0 +1,26 @@
+name: Weekly
+
+# The iOS build on the latest Flutter beta, once a week and on demand. CI
+# builds iOS on stable only, to keep pull request checks short.
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios-beta:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: beta
+          cache: true
+      - run: xcodebuild -version
+      - run: flutter build ios --simulator --debug
+        working-directory: example
