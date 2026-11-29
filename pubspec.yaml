@@ -1,0 +1,14 @@
+name: whereabouts_workspace
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+workspace:
+  - packages/whereabouts
+  - example
+
+dev_dependencies:
+  lints: ^6.0.0
+  ffigen: ^23.0.0
+  jnigen: ^1.1.1

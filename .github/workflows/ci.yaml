@@ -1,0 +1,148 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Every job runs on Flutter stable (the version pinned in .fvmrc) and on the
+# latest beta, to catch breaking changes early.
+
+jobs:
+  # Whether this pull request changes more than documentation.
+  changes:
+    uses: ./.github/workflows/changes.yaml
+
+  # Always runs: it also compiles the README code examples.
+  analyze-test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, beta]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
+          channel: ${{ matrix.channel }}
+          cache: true
+      - run: flutter --version
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed packages example tool
+      - run: flutter analyze packages example tool
+      - name: Check README code examples
+        run: |
+          dart run tool/check_readme_snippets.dart
+          flutter analyze build/readme_snippets
+      - name: Test every package that has tests
+        run: |
+          for dir in packages/*/ example/; do
+            if [ -d "$dir/test" ]; then
+              (cd "$dir" && flutter test)
+            fi
+          done
+      - name: Publish dry run
+        run: |
+          for dir in packages/*/; do
+            (cd "$dir" && dart pub publish --dry-run)
+          done
+
+  build-android:
+    needs: changes
+    # Skipped for docs-only pull requests; runs if the check itself failed.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, beta]
+        # true: with Google Play services (default); false: without.
+        gms: [true, false]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
+          channel: ${{ matrix.channel }}
+          cache: true
+      - run: flutter build apk --debug -Pwhereabouts.useGms=${{ matrix.gms }}
+        working-directory: example
+
+  android-lint:
+    needs: changes
+    # Skipped for docs-only pull requests; runs if the check itself failed.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, beta]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
+          channel: ${{ matrix.channel }}
+          cache: true
+      - run: flutter build apk --config-only
+        working-directory: example
+      # NewApi: APIs above minSdk 24 must sit behind a version check.
+      - name: Lint every plugin
+        working-directory: example/android
+        run: |
+          tasks=""
+          for dir in ../../packages/*/; do
+            tasks="$tasks :$(basename "$dir"):lintDebug"
+          done
+          ./gradlew $tasks
+
+  build-ios:
+    needs: changes
+    # Skipping a matrix job as a whole would not report its checks, so for
+    # docs-only pull requests the job runs and skips its steps instead, on a
+    # Linux runner (the check names stay the same).
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.changes.outputs.code != 'false' && 'macos-latest' || 'ubuntu-latest' }}
+    env:
+      CODE: ${{ needs.changes.outputs.code != 'false' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, beta]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.CODE == 'true'
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: env.CODE == 'true'
+        with:
+          flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
+          channel: ${{ matrix.channel }}
+          cache: true
+      - run: xcodebuild -version
+        if: env.CODE == 'true'
+      # The example builds with Swift Package Manager (pubspec.yaml).
+      - run: flutter build ios --simulator --debug
+        if: env.CODE == 'true'
+        working-directory: example

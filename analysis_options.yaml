@@ -1,0 +1,7 @@
+# Repository scripts in tool/. Each package and the example have their own
+# analysis_options.yaml.
+include: package:lints/recommended.yaml
+
+analyzer:
+  exclude:
+    - build/**

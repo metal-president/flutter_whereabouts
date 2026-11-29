@@ -1,0 +1,35 @@
+# Releasing
+
+Every release of the packages in this repository follows these steps.
+
+1. **Security review ×3.** Three independent reviews of the changes since the
+   last release (for example: a full read-through; supply chain, build files
+   and published contents; runtime data flow and untrusted input). Look for
+   malicious or unexpected code, secrets, and security weaknesses. Fix every
+   finding before continuing.
+2. **Accuracy review.** Check code, comments and documentation (README,
+   CHANGELOG, `docs/`, dartdoc) for mistakes and outdated information,
+   verified against the official Apple, Android and Flutter documentation.
+   If a new OS or SDK has been released since the last release (iOS / Xcode,
+   Android / API level, Google Play services, Flutter / Dart, FFIgen /
+   JNIgen), review what changed and update code and docs for it (new or
+   deprecated APIs, changed behavior, location permission rules, version
+   requirements).
+3. **README review.** Read the README of each package as a new user would:
+   - Is it clear what the package is for, what it can do and when to use it?
+   - Can a new user follow the setup (Info.plist keys, Android manifest,
+     dependencies, imports) and the first example without missing steps?
+   - Is the text easy to read: short sentences, no repeated notes, details
+     after the basics?
+
+   CI compiles the Dart examples of every package README
+   (`tool/check_readme_snippets.dart`); this review covers what it cannot.
+4. **Minimum OS check.** Run the example by hand on the oldest supported iOS
+   simulator (iOS 15): every feature must work and nothing may crash.
+5. **Pull request.** Bump versions and changelogs, open a PR and wait for
+   all CI jobs to pass, then squash-merge.
+6. **Publish** from a clean, up-to-date `main`: `dart pub publish --dry-run`
+   (0 warnings), then `dart pub publish`. Publish `whereabouts` first; publish
+   the packages built on it only once the `whereabouts` version they depend
+   on is visible on pub.dev.
+7. **Tag** each published package: `<package>-vX.Y.Z`.
