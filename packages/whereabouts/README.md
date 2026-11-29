@@ -3,8 +3,10 @@
 Location for Flutter apps on iOS and Android, built on FFI and JNI (no
 platform channels).
 
-> **Status:** 0.0.x, in development. This version has no public API yet. Do
-> not depend on it until a release lists its features in the changelog.
+> **Status:** 0.0.x, in development. This version defines the API but has
+> no iOS or Android implementation yet: every call fails with
+> `UnavailableException`. Do not depend on it until a release lists its
+> features in the changelog.
 
 ## Platform support
 
@@ -52,6 +54,54 @@ this line to your app's `android/gradle.properties`:
 ```properties
 whereabouts.useGms=false
 ```
+
+## Testing
+
+`package:whereabouts/testing.dart` replaces the platform with a fake, so app
+tests reproduce positions, events and errors without the OS. Calling
+`Whereabouts.current` before the test sets a result throws, so tests never
+reach the OS.
+
+```dart
+import 'package:flutter_test/flutter_test.dart';
+import 'package:whereabouts/testing.dart';
+import 'package:whereabouts/whereabouts.dart';
+
+void main() {
+  late FakeWhereabouts fake;
+
+  setUp(() => WhereaboutsTesting.install(fake = FakeWhereabouts()));
+  tearDown(WhereaboutsTesting.reset);
+
+  test('reports a missing permission', () async {
+    fake.setCurrentError(const PermissionMissingException());
+    await expectLater(
+      Whereabouts.current(),
+      throwsA(isA<PermissionMissingException>()),
+    );
+  });
+
+  test('receives position updates', () async {
+    final position = Position(
+      latitude: 35.68,
+      longitude: 139.76,
+      horizontalAccuracy: 5,
+      timestamp: DateTime.now(),
+    );
+    final events = <LocationEvent>[];
+    final subscription = Whereabouts.watch().events.listen(events.add);
+    fake.emit(PositionUpdate(position));
+    await pumpEventQueue();
+    expect(events, [PositionUpdate(position)]);
+    await subscription.cancel();
+  });
+}
+```
+
+`FakeWhereabouts` also sets the last known position (`lastKnownPosition`),
+a handler for `current` (`onCurrent`, for example to test a timeout), ends
+watches with an error (`emitError`), shows the running watches and their
+settings (`activeWatches`), and records every call (`calls`, `callCount`).
 
 ## Platform limits
 

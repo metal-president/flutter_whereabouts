@@ -60,7 +60,8 @@ fvm flutter pub get
 | Path | Contents |
 | --- | --- |
 | `lib/<package>.dart` | The public library. |
-| `lib/testing.dart` | Fakes for app tests. |
+| `lib/testing.dart` | Fakes for app tests (`lib/src/testing/`). |
+| `lib/src/platform.dart` | The internal interface each platform implements, and the registry that picks one (or the fake installed by a test). |
 | `lib/src/native/*.g.dart` | Generated bindings; do not edit. |
 | `ios/<package>/Sources/<package>/*Bridge.swift` | The Swift bridge. |
 | `android/src/main/java/.../*Bridge.java` | The Java bridge. |

@@ -19,6 +19,7 @@ dependencies:
   flutter:
     sdk: flutter
   jni: ^1.2.1
+  meta: ^1.16.0
   objective_c: ^9.6.4
 
 dev_dependencies:

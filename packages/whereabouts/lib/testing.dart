@@ -1,4 +1,11 @@
-/// Fakes for app tests: reproduce location results without the OS.
+/// Fakes for app tests: reproduce positions, events and errors without the
+/// OS.
 ///
-/// The package is in development and has no fakes yet.
+/// ```dart
+/// late FakeWhereabouts fake;
+/// setUp(() => WhereaboutsTesting.install(fake = FakeWhereabouts()));
+/// tearDown(WhereaboutsTesting.reset);
+/// ```
 library;
+
+export 'src/testing/fake_whereabouts.dart';

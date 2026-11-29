@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
-// The whereabouts package has no public API yet; the example depends on it
-// so that CI builds and links its native code on Android and iOS.
+// The whereabouts package has no iOS or Android implementation yet; the
+// example depends on it so that CI builds and links its native code.
 
 void main() {
   runApp(const ExampleApp());
