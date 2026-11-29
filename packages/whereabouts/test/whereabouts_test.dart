@@ -22,10 +22,6 @@ void main() {
       await expectLater(Whereabouts.current(), throwsA(unsupported));
       await expectLater(Whereabouts.lastKnown(), throwsA(unsupported));
       await expectLater(
-        Whereabouts.requestServiceEnable(),
-        throwsA(unsupported),
-      );
-      await expectLater(
         Whereabouts.watch().events,
         emitsInOrder([emitsError(unsupported), emitsDone]),
       );
@@ -128,6 +124,21 @@ void main() {
         );
       });
 
+      test('asks for a fresh position when there is no cache', () async {
+        // The web has no last known position.
+        final fresh = _position(latitude: 2);
+        fake
+          ..lastKnownError = const UnavailableException(
+            UnavailableReason.unsupportedPlatform,
+            'no cache',
+          )
+          ..setCurrent(fresh);
+        expect(
+          await Whereabouts.current(maxAge: const Duration(minutes: 1)),
+          fresh,
+        );
+      });
+
       test('rejects a non-positive timeout', () {
         expect(
           () => Whereabouts.current(timeout: Duration.zero),
@@ -146,12 +157,6 @@ void main() {
         Whereabouts.lastKnown(),
         throwsA(isA<ServiceDisabledException>()),
       );
-    });
-
-    test('requestServiceEnable returns the set result', () async {
-      expect(await Whereabouts.requestServiceEnable(), isTrue);
-      fake.serviceEnableResult = false;
-      expect(await Whereabouts.requestServiceEnable(), isFalse);
     });
 
     group('watch', () {

@@ -4,13 +4,18 @@ import androidx.annotation.NonNull;
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
 
 /**
- * Registration entry point required by Flutter. Dart calls the native code of
- * this package through JNI, not a platform channel.
+ * Registration entry point required by Flutter. Dart calls {@link
+ * WhereaboutsBridge} through JNI, not a platform channel; the plugin only hands
+ * it the application context.
  */
 public final class WhereaboutsPlugin implements FlutterPlugin {
   @Override
-  public void onAttachedToEngine(@NonNull FlutterPluginBinding binding) {}
+  public void onAttachedToEngine(@NonNull FlutterPluginBinding binding) {
+    WhereaboutsBridge.context = binding.getApplicationContext();
+  }
 
   @Override
-  public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {}
+  public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
+    WhereaboutsBridge.onEngineGone();
+  }
 }

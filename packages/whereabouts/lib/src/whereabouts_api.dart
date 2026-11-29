@@ -54,14 +54,15 @@ abstract final class Whereabouts {
             DateTime.now().toUtc().difference(cached.timestamp) <= maxAge) {
           return cached;
         }
-      } on LocationTimeoutException {
-        // No cached position in time; ask for a fresh one with what is left.
+      } on WhereaboutsException {
+        // No cached position (in time, or at all on the web): ask for a
+        // fresh one with what is left. Its error is the one reported.
       }
     }
     final remaining = timeout - clock.elapsed;
     if (remaining <= Duration.zero) throw LocationTimeoutException(timeout);
     return _limit(
-      platform.current(accuracy: accuracy, timeout: remaining),
+      platform.current(accuracy: accuracy, timeout: remaining, maxAge: maxAge),
       remaining,
       reported: timeout,
     );
@@ -84,15 +85,6 @@ abstract final class Whereabouts {
     settings.validate();
     return LocationWatch._(settings);
   }
-
-  /// Asks the user to turn location services on, and returns whether they
-  /// are on afterwards.
-  ///
-  /// Android only: shows the Google Play services dialog, or opens the
-  /// location settings without Play services. iOS cannot ask; it returns
-  /// false there.
-  static Future<bool> requestServiceEnable() =>
-      WhereaboutsRegistry.platform.requestServiceEnable();
 
   /// The distance between [a] and [b] in meters, along the shortest path on
   /// the WGS 84 ellipsoid (Vincenty's formulae, accurate to about 1 mm).

@@ -26,8 +26,7 @@ final class WhereaboutsCall {
   /// Creates a record.
   const WhereaboutsCall(this.method, [this.argument]);
 
-  /// `current`, `lastKnown`, `watch`, `updateWatch`, `stopWatch` or
-  /// `requestServiceEnable`.
+  /// `current`, `lastKnown`, `watch`, `updateWatch` or `stopWatch`.
   final String method;
 
   /// The [Accuracy] of `current`, the [WatchSettings] of `watch` and
@@ -74,9 +73,6 @@ class FakeWhereabouts extends WhereaboutsPlatform {
 
   /// The error `Whereabouts.lastKnown` throws instead, if set.
   WhereaboutsException? lastKnownError;
-
-  /// What `Whereabouts.requestServiceEnable` returns. True by default.
-  bool serviceEnableResult = true;
 
   /// Every call, in order.
   List<WhereaboutsCall> get calls => List.unmodifiable(_calls);
@@ -129,6 +125,7 @@ class FakeWhereabouts extends WhereaboutsPlatform {
   Future<Position> current({
     required Accuracy accuracy,
     required Duration timeout,
+    Duration? maxAge,
   }) {
     _calls.add(WhereaboutsCall('current', accuracy));
     final handler = _current;
@@ -159,12 +156,6 @@ class FakeWhereabouts extends WhereaboutsPlatform {
     final w = _FakeWatch(this, settings, onEvent, onError);
     _watches.add(w);
     return w;
-  }
-
-  @override
-  Future<bool> requestServiceEnable() async {
-    _calls.add(const WhereaboutsCall('requestServiceEnable'));
-    return serviceEnableResult;
   }
 }
 

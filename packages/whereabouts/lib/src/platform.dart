@@ -2,6 +2,9 @@ import 'accuracy.dart';
 import 'events.dart';
 import 'exceptions.dart';
 import 'position.dart';
+import 'platform_stub.dart'
+    if (dart.library.js_interop) 'web/web_platform.dart'
+    if (dart.library.ffi) 'native/native_platform.dart';
 import 'settings.dart';
 
 /// A running watch of a [WhereaboutsPlatform].
@@ -25,10 +28,12 @@ abstract class WhereaboutsPlatform {
   /// Allows subclasses.
   const WhereaboutsPlatform();
 
-  /// Determines a fresh position.
+  /// Determines a fresh position. A platform that can may return a cached
+  /// one no older than [maxAge].
   Future<Position> current({
     required Accuracy accuracy,
     required Duration timeout,
+    Duration? maxAge,
   });
 
   /// The last position the device knows, or null.
@@ -42,9 +47,6 @@ abstract class WhereaboutsPlatform {
     required void Function(LocationEvent event) onEvent,
     required void Function(WhereaboutsException error) onError,
   });
-
-  /// Asks the user to turn location services on.
-  Future<bool> requestServiceEnable();
 }
 
 /// The platform for platforms without an implementation: every call fails
@@ -62,6 +64,7 @@ final class UnavailablePlatform extends WhereaboutsPlatform {
   Future<Position> current({
     required Accuracy accuracy,
     required Duration timeout,
+    Duration? maxAge,
   }) => Future.error(_error);
 
   @override
@@ -73,9 +76,6 @@ final class UnavailablePlatform extends WhereaboutsPlatform {
     required void Function(LocationEvent event) onEvent,
     required void Function(WhereaboutsException error) onError,
   }) => throw _error;
-
-  @override
-  Future<bool> requestServiceEnable() => Future.error(_error);
 }
 
 /// Picks the platform implementation.
@@ -85,8 +85,7 @@ abstract final class WhereaboutsRegistry {
   /// The installed test platform, else the native one.
   static WhereaboutsPlatform get platform => _override ?? _native;
 
-  // Native implementations are added with the iOS and Android code.
-  static const WhereaboutsPlatform _native = UnavailablePlatform();
+  static final WhereaboutsPlatform _native = createPlatform();
 
   /// Sends every call to [platform] until [reset]. For tests; use
   /// `WhereaboutsTesting.install` from `package:whereabouts/testing.dart`.

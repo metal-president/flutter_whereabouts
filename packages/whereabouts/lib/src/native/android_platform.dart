@@ -1,0 +1,83 @@
+import 'dart:async';
+
+import 'package:jni/jni.dart';
+
+import '../accuracy.dart';
+import '../events.dart';
+import '../exceptions.dart';
+import '../platform.dart';
+import '../position.dart';
+import '../settings.dart';
+import 'android_bindings.g.dart' as android;
+import 'native_result.dart';
+
+/// The Android platform: Google Play services or the platform
+/// `LocationManager` (picked at build time) through the Java
+/// `WhereaboutsBridge`.
+final class AndroidWhereaboutsPlatform extends WhereaboutsPlatform {
+  /// Creates the platform.
+  const AndroidWhereaboutsPlatform();
+
+  @override
+  Future<Position> current({
+    required Accuracy accuracy,
+    required Duration timeout,
+    Duration? maxAge,
+  }) async {
+    final result = await _call(
+      (listener) => android.WhereaboutsBridge.current(
+        accuracy.index,
+        timeout.inMilliseconds,
+        maxAge?.inMilliseconds ?? 0,
+        listener,
+      ),
+    );
+    final position = decodeNativeResult(result, ios: false, timeout: timeout);
+    return position ?? (throw LocationTimeoutException(timeout));
+  }
+
+  @override
+  Future<Position?> lastKnown() async => decodeNativeResult(
+    await _call(android.WhereaboutsBridge.lastKnown),
+    ios: false,
+    timeout: Duration.zero,
+  );
+
+  @override
+  PlatformWatch watch(
+    WatchSettings settings, {
+    required void Function(LocationEvent event) onEvent,
+    required void Function(WhereaboutsException error) onError,
+  }) => throw const UnavailableException(
+    UnavailableReason.unsupportedPlatform,
+    'Watching positions is not implemented on Android yet.',
+  );
+}
+
+/// Calls [start] with a listener and completes with what the bridge sends
+/// to it. The bridge calls it exactly once, on the main thread.
+Future<NativeResult> _call(
+  void Function(android.WhereaboutsBridge$ResultListener listener) start,
+) {
+  final result = Completer<NativeResult>();
+  start(
+    android.WhereaboutsBridge$ResultListener.implement(
+      android.$WhereaboutsBridge$ResultListener(
+        onResult: (code, values, text) {
+          List<double>? list;
+          if (values != null) {
+            list = [for (var i = 0; i < values.length; i++) values[i]];
+            values.release();
+          }
+          result.complete((
+            code: code,
+            values: list,
+            text: text?.toDartString(releaseOriginal: true),
+          ));
+        },
+        onResult$async: true,
+      ),
+    ),
+  );
+  return result.future;
+}
