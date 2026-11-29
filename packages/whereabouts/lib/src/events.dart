@@ -9,7 +9,9 @@ enum PauseReason {
   /// updates by itself.
   automatic,
 
-  /// The system stopped delivering updates, for example to save power.
+  /// The system stopped delivering updates for a while, for example while
+  /// Google Play services is updating on Android. A [Resumed] event follows
+  /// once they run again.
   system,
 }
 

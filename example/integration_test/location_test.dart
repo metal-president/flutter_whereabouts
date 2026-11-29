@@ -31,6 +31,42 @@ void main() {
     }
   });
 
+  test('watch delivers events and stops', () async {
+    final events = <LocationEvent>[];
+    Object? error;
+    var done = false;
+    final watch = Whereabouts.watch();
+    final subscription = watch.events.listen(
+      events.add,
+      onError: (Object e) => error = e,
+      onDone: () => done = true,
+    );
+    final deadline = DateTime.now().add(const Duration(seconds: 20));
+    while (events.whereType<PositionUpdate>().isEmpty &&
+        error == null &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    // ignore: avoid_print
+    print('watch: ${events.take(3).toList()} error: $error done: $done');
+    if (_expect == 'granted') {
+      expect(events.whereType<PositionUpdate>(), isNotEmpty);
+      await watch.update(
+        const WatchSettings(accuracy: Accuracy.low, distanceFilter: 50),
+      );
+      expect(watch.isEnded, isFalse);
+    }
+    if (_expect == 'denied') {
+      expect(error, isA<PermissionMissingException>());
+      expect(done, isTrue);
+    }
+    await subscription.cancel();
+    final count = events.length;
+    await Future<void>.delayed(const Duration(seconds: 2));
+    expect(events.length, count);
+    expect(watch.isEnded, isTrue);
+  });
+
   test('lastKnown ends', () async {
     Object? result;
     try {

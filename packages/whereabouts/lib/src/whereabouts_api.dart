@@ -208,6 +208,9 @@ final class LocationWatch {
       );
     } on WhereaboutsException catch (e) {
       _fail(e);
+    } catch (e) {
+      // A failure of the native bridge still ends the stream.
+      _fail(UnavailableException(UnavailableReason.other, '$e'));
     }
   }
 

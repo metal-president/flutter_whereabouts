@@ -84,10 +84,11 @@ extension type WhereaboutsBridge._(objc.ObjCObject object$)
     );
   }
 
-  /// Drops the pending requests of [engine] without sending their results:
-  /// the isolate that would receive them is gone (the engine went away, or a hot
-  /// restart replaced the isolate). Other engines’ requests go on. Returns
-  /// once nothing more is sent to that engine.
+  /// Drops the pending requests and watches of [engine] without sending
+  /// their results: the isolate that would receive them is gone (the engine
+  /// went away, or a hot restart replaced the isolate). Other engines’
+  /// requests and watches go on. Returns once nothing more is sent to that
+  /// engine.
   static void detach(int engine) {
     _objc_msgSend_4sp4xj(_class_WhereaboutsBridge, _sel_detach_, engine);
   }
@@ -112,6 +113,81 @@ extension type WhereaboutsBridge._(objc.ObjCObject object$)
   static WhereaboutsBridge new$() {
     final $ret = _objc_msgSend_151sglz(_class_WhereaboutsBridge, _sel_new);
     return WhereaboutsBridge.fromPointer($ret, retain: false, release: true);
+  }
+
+  /// Starts position updates for watch [id] of [engine]: events are posted to
+  /// <code>port</code> until <code>stopWatch(id, engine:)</code>, or until an event that ends the
+  /// watch.
+  /// Each isolate numbers its own watches, so a watch is known by its engine
+  /// and its id together.
+  /// \param accuracy 0 lowest, 1 low, 2 balanced, 3 high, 4 best.
+  ///
+  /// \param distanceFilter meters; 0 for every update.
+  ///
+  /// \param engine the engine of the calling isolate
+  /// (<code>PlatformDispatcher.engineId</code>), or -1.
+  ///
+  /// \param activityType 0 other, 1 automotive navigation, 2 fitness,
+  /// 3 other navigation, 4 airborne.
+  static void startWatch(
+    int id, {
+    required int engine,
+    required int accuracy,
+    required double distanceFilter,
+    required int activityType,
+    required bool pausesAutomatically,
+    required int port,
+    required ffi.Pointer<
+      ffi.NativeFunction<ffi.Int8 Function(ffi.Int64, ffi.Pointer<ffi.Void>)>
+    >
+    post,
+  }) {
+    _objc_msgSend_1whpwuw(
+      _class_WhereaboutsBridge,
+      _sel_startWatch_engine_accuracy_distanceFilter_activityType_pausesAutomatically_port_post_,
+      id,
+      engine,
+      accuracy,
+      distanceFilter,
+      activityType,
+      pausesAutomatically,
+      port,
+      post,
+    );
+  }
+
+  /// Stops watch [id] of [engine]. When this returns, nothing more is posted
+  /// for it, so the caller may close its port. Posting stops right away;
+  /// stopping the updates waits at most 100 ms for the location thread and
+  /// otherwise finishes there.
+  static void stopWatch(int id, {required int engine}) {
+    _objc_msgSend_1w5k0al(
+      _class_WhereaboutsBridge,
+      _sel_stopWatch_engine_,
+      id,
+      engine,
+    );
+  }
+
+  /// Applies new settings to watch [id] of [engine] without stopping it.
+  static void updateWatch(
+    int id, {
+    required int engine,
+    required int accuracy,
+    required double distanceFilter,
+    required int activityType,
+    required bool pausesAutomatically,
+  }) {
+    _objc_msgSend_11cojz6(
+      _class_WhereaboutsBridge,
+      _sel_updateWatch_engine_accuracy_distanceFilter_activityType_pausesAutomatically_,
+      id,
+      engine,
+      accuracy,
+      distanceFilter,
+      activityType,
+      pausesAutomatically,
+    );
   }
 
   /// Returns a new instance of WhereaboutsBridge constructed with the default `new` method.
@@ -145,6 +221,33 @@ final _class_WhereaboutsBridge = objc.getClass(
     _class_WhereaboutsBridge_raw,
   ).cast(),
 );
+final _objc_msgSend_11cojz6 = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Long,
+          ffi.Long,
+          ffi.Long,
+          ffi.Double,
+          ffi.Long,
+          ffi.Bool,
+        )
+      >
+    >()
+    .asFunction<
+      void Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        int,
+        int,
+        int,
+        double,
+        int,
+        bool,
+      )
+    >();
 final _objc_msgSend_151sglz = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
@@ -254,6 +357,64 @@ final _objc_msgSend_1jfg3db = objc.msgSendPointer
         >,
       )
     >();
+final _objc_msgSend_1w5k0al = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Long,
+          ffi.Long,
+        )
+      >
+    >()
+    .asFunction<
+      void Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        int,
+        int,
+      )
+    >();
+final _objc_msgSend_1whpwuw = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Long,
+          ffi.Long,
+          ffi.Long,
+          ffi.Double,
+          ffi.Long,
+          ffi.Bool,
+          ffi.Int64,
+          ffi.Pointer<
+            ffi.NativeFunction<
+              ffi.Int8 Function(ffi.Int64, ffi.Pointer<ffi.Void>)
+            >
+          >,
+        )
+      >
+    >()
+    .asFunction<
+      void Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        int,
+        int,
+        int,
+        double,
+        int,
+        bool,
+        int,
+        ffi.Pointer<
+          ffi.NativeFunction<
+            ffi.Int8 Function(ffi.Int64, ffi.Pointer<ffi.Void>)
+          >
+        >,
+      )
+    >();
 final _objc_msgSend_4sp4xj = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
@@ -281,5 +442,14 @@ late final _sel_init = objc.registerName("init");
 late final _sel_isKindOfClass_ = objc.registerName("isKindOfClass:");
 late final _sel_lastKnown_post_ = objc.registerName("lastKnown:post:");
 late final _sel_new = objc.registerName("new");
+late final _sel_startWatch_engine_accuracy_distanceFilter_activityType_pausesAutomatically_port_post_ =
+    objc.registerName(
+      "startWatch:engine:accuracy:distanceFilter:activityType:pausesAutomatically:port:post:",
+    );
+late final _sel_stopWatch_engine_ = objc.registerName("stopWatch:engine:");
+late final _sel_updateWatch_engine_accuracy_distanceFilter_activityType_pausesAutomatically_ =
+    objc.registerName(
+      "updateWatch:engine:accuracy:distanceFilter:activityType:pausesAutomatically:",
+    );
 typedef instancetype = ffi.Pointer<objc.ObjCObjectImpl>;
 typedef Dartinstancetype = objc.ObjCObject;

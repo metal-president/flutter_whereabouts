@@ -114,6 +114,60 @@ void main() {
     });
   });
 
+  group('watch events', () {
+    LocationEvent? event(int code, {List<double>? values, bool ios = true}) =>
+        decodeWatchEvent((code: code, values: values, text: null), ios: ios);
+
+    test('map to LocationEvent', () {
+      expect(
+        event(NativeCode.position, values: _values()),
+        isA<PositionUpdate>().having(
+          (e) => e.position.latitude,
+          'latitude',
+          35.68,
+        ),
+      );
+      expect(event(NativeCode.paused), const Paused(PauseReason.automatic));
+      expect(
+        event(NativeCode.pausedBySystem),
+        const Paused(PauseReason.system),
+      );
+      expect(event(NativeCode.resumed), const Resumed());
+      expect(
+        event(NativeCode.signalLost, values: [1795946816000]),
+        SignalLost(DateTime.utc(2026, 11, 29, 10, 6, 56)),
+      );
+    });
+
+    test('a position with invalid values is dropped', () {
+      final values = _values()..[0] = 91;
+      expect(event(NativeCode.position, values: values), isNull);
+    });
+
+    test('signal lost without a time uses now', () {
+      final before = DateTime.now().toUtc();
+      final e =
+          event(NativeCode.signalLost, values: [double.nan]) as SignalLost;
+      expect(e.since.isBefore(before), isFalse);
+    });
+
+    test('errors end the watch', () {
+      expect(
+        () => event(NativeCode.permissionMissing),
+        throwsA(isA<PermissionMissingException>()),
+      );
+      expect(
+        () => event(NativeCode.playServicesUnavailable, ios: false),
+        throwsA(isA<UnavailableException>()),
+      );
+      expect(
+        () => event(NativeCode.none),
+        throwsA(isA<UnavailableException>()),
+      );
+      expect(() => event(99), throwsA(isA<UnavailableException>()));
+    });
+  });
+
   group('codes', () {
     test('no position known is null', () {
       expect(_decode(NativeCode.none), isNull);

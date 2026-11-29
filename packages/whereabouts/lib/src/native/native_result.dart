@@ -1,3 +1,4 @@
+import '../events.dart';
 import '../exceptions.dart';
 import '../fix_check.dart';
 import '../position.dart';
@@ -13,6 +14,12 @@ abstract final class NativeCode {
   static const none = 6;
   static const playServicesUnavailable = 7;
   static const noProvider = 8;
+
+  // Watch events.
+  static const paused = 20;
+  static const pausedBySystem = 21;
+  static const resumed = 22;
+  static const signalLost = 23;
 }
 
 /// Flag bits of the bridges' flags value.
@@ -98,6 +105,44 @@ Position? decodeNativeResult(
         'Unexpected result code ${result.code}.',
       );
   }
+}
+
+/// Turns a bridge result of a watch into an event, or throws the
+/// [WhereaboutsException] that ends the watch. A position with values out of
+/// range is null: the watch drops it and goes on.
+LocationEvent? decodeWatchEvent(NativeResult result, {required bool ios}) {
+  final values = result.values;
+  double? first() => values == null || values.isEmpty || values.first.isNaN
+      ? null
+      : values.first;
+  switch (result.code) {
+    case NativeCode.paused:
+      return const Paused(PauseReason.automatic);
+    case NativeCode.pausedBySystem:
+      return const Paused(PauseReason.system);
+    case NativeCode.resumed:
+      return const Resumed();
+    case NativeCode.signalLost:
+      final since = first();
+      return SignalLost(
+        since == null
+            ? DateTime.now().toUtc()
+            : DateTime.fromMillisecondsSinceEpoch(since.round(), isUtc: true),
+      );
+    case NativeCode.none:
+      throw const UnavailableException(
+        UnavailableReason.other,
+        'Unexpected result code 6 for a watch.',
+      );
+  }
+  // A position, or an error that ends the watch.
+  final position = decodeNativeResult(
+    result,
+    ios: ios,
+    timeout: Duration.zero,
+    invalidAsNone: true,
+  );
+  return position == null ? null : PositionUpdate(position);
 }
 
 /// The error for a position whose values are out of range.

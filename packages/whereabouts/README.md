@@ -5,13 +5,14 @@ Location for Flutter apps on iOS, Android and the web, built on FFI and JNI
 
 - **One call for a position:** `current` with a timeout on every platform,
   or the position the device already knows.
+- **Position updates** on iOS and Android, which go on while location
+  services are turned off and on.
 - **With or without Google Play services** on Android, chosen at build time.
 - **Testable:** `package:whereabouts/testing.dart` replaces the platform
   with a fake in app tests.
 
-> **Status:** 0.0.x, in development. This version determines the current
-> and the last known position; watching positions is not implemented yet.
-> Do not depend on it until a release lists its features in the changelog.
+> **Status:** 0.0.x, in development. Do not depend on it until a release
+> lists its features in the changelog.
 
 ## Platform support
 
@@ -25,6 +26,7 @@ Location for Flutter apps on iOS, Android and the web, built on FFI and JNI
 | Location source | Core Location | Google Play services (default) or the platform `LocationManager` | Geolocation API |
 | `current` | ✓ | ✓ | ✓ |
 | `lastKnown` | ✓ | ✓ | |
+| `watch` | ✓ | ✓ | |
 
 ## Getting started
 
@@ -102,6 +104,53 @@ final last = await Whereabouts.lastKnown();
 print('${recent.timestamp} ${last?.timestamp}');
 ```
 
+### Watching positions
+
+`watch` returns a `LocationWatch`. Updates start when you listen to its
+`events` and stop when you cancel the subscription:
+
+```dart
+final watch = Whereabouts.watch(
+  const WatchSettings(accuracy: Accuracy.high, distanceFilter: 10),
+);
+final subscription = watch.events.listen(
+  (event) {
+    switch (event) {
+      case PositionUpdate(:final position):
+        print('${position.latitude}, ${position.longitude}');
+      case ServiceDisabled():
+        print('Location services are off; waiting for them.');
+      case SignalLost(:final since):
+        print('No position since $since.');
+      case Paused() || Resumed() || ServiceEnabled():
+        break;
+    }
+  },
+  onError: (Object error) {
+    // A WhereaboutsException, such as PermissionMissingException, ends the
+    // watch.
+  },
+);
+
+// Change the settings while it runs, without subscribing again.
+await watch.update(const WatchSettings(accuracy: Accuracy.low));
+
+await subscription.cancel();
+```
+
+Turning location services off does not end a watch: it sends
+`ServiceDisabled`, then `ServiceEnabled` and new positions once they are
+back on, also when they were off at the start.
+
+`distanceFilter` means slightly different things on each platform:
+
+- **iOS**: a position is sent once the device has moved that far from the
+  last one. iOS has no time interval, so `interval` is ignored.
+- **Android**: positions come about every `interval` (faster when other
+  apps ask for positions, down to `minUpdateInterval`), and only if the
+  device has moved that far. The device still determines positions every
+  `interval` while it does not move, so raise `interval` to save power.
+
 ## Testing
 
 `package:whereabouts/testing.dart` replaces the platform with a fake, so app
@@ -155,26 +204,43 @@ settings (`activeWatches`), and records every call (`calls`, `callCount`).
 
 - Calls from isolates without a Flutter engine (for example started with
   `Isolate.spawn`) are not supported.
-- During development, the results of requests still running when you hot
-  restart are dropped. Their native work ends once the restarted app first
-  calls whereabouts.
+- During development, the results of requests and watches still running
+  when you hot restart are dropped. Their native work ends once the
+  restarted app first calls whereabouts; until then, a watch keeps the
+  device determining positions.
 
 ### iOS
 
 - Foreground ("when in use") location only: the package does not use the
   "always" authorization APIs.
+- iOS can pause updates while the device does not move, but does not resume
+  them by itself, so whereabouts keeps updates running by default. With
+  `IosWatchSettings(pausesAutomatically: true)`, a pause is reported as
+  `Paused` and the updates stay paused until you watch again.
+- `SignalLost` comes when Core Location cannot determine a position, or
+  when no position comes for 30 seconds without a distance filter.
+- While location services are off, iOS may show its own alert asking the
+  user to turn them on when a watch runs.
 
 ### Android
 
 - The package declares no foreground service, so it does not keep location
   running in the background by itself.
+- `SignalLost` comes when Google Play services reports location unavailable
+  for 5 seconds or one interval, whichever is longer, or when the first
+  position does not come within 30 seconds. Without Play services, it comes
+  when no position comes for 30 seconds (or 3 intervals) without a distance
+  filter.
+- While Google Play services cannot be used for a while (for example while
+  it updates), `watch` sends `Paused` and then `Resumed` once it can; only a
+  device with no way to determine positions ends the watch.
 - On devices without Google Play services (not installed or not genuine),
   the platform `LocationManager` is used instead. While Play services is
   updating, disabled or outdated, calls throw `UnavailableException`.
 - With only approximate location allowed, a new position can take a long
   time to come, with or without Google Play services: `current` may end
-  with `LocationTimeoutException`. Pass `maxAge` to accept a recent
-  position, or use `lastKnown`.
+  with `LocationTimeoutException`, and a watch may send its first position
+  late. Pass `maxAge` to accept a recent position, or use `lastKnown`.
 
 ### Web
 
@@ -187,6 +253,7 @@ settings (`activeWatches`), and records every call (`calls`, `callCount`).
   `promptTimeout`, since whereabouts shows no permission prompt there.
 - There is no last known position: `lastKnown` throws
   `UnavailableException`. Use `current` with `maxAge` instead.
+- `watch` is not available: its stream ends with `UnavailableException`.
 
 ## Privacy
 

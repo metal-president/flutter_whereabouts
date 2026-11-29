@@ -14,6 +14,12 @@ public typealias DartPost = @convention(c) (Int64, UnsafeMutableRawPointer?) -> 
 /// NSLocationWhenInUseUsageDescription, 5 other error (the latitude slot
 /// holds the `CLError` code), 6 no position known (`lastKnown` only).
 ///
+/// Watch events: 20 paused by iOS, 22 resumed, 23 signal lost (the latitude
+/// slot holds the time of the last position, in milliseconds since 1970).
+/// Codes 1, 4 and 5 end a watch. Location services turned off or on are
+/// followed on the Dart side, which applies the settings again
+/// (`updateWatch`) once they are back on.
+///
 /// Position values, NaN when unknown: latitude, longitude, horizontal
 /// accuracy, timestamp (milliseconds since 1970, UTC), ellipsoidal
 /// altitude, its accuracy, altitude above mean sea level, its accuracy,
@@ -80,12 +86,63 @@ public final class WhereaboutsBridge: NSObject {
     LocationThread.shared.run { LocationService.shared.lastKnown(done: done) }
   }
 
-  /// Drops the pending requests of [engine] without sending their results:
-  /// the isolate that would receive them is gone (the engine went away, or a hot
-  /// restart replaced the isolate). Other engines' requests go on. Returns
-  /// once nothing more is sent to that engine.
+  /// Drops the pending requests and watches of [engine] without sending
+  /// their results: the isolate that would receive them is gone (the engine
+  /// went away, or a hot restart replaced the isolate). Other engines'
+  /// requests and watches go on. Returns once nothing more is sent to that
+  /// engine.
   @objc public static func detach(_ engine: Int) {
+    WatchCallbacks.clear(engine: engine)
     LocationThread.shared.sync { LocationService.shared.cancel(engine: engine) }
+  }
+
+  /// Starts position updates for watch [id] of [engine]: events are posted to
+  /// `port` until `stopWatch(id, engine:)`, or until an event that ends the
+  /// watch.
+  /// Each isolate numbers its own watches, so a watch is known by its engine
+  /// and its id together.
+  ///
+  /// - Parameters:
+  ///   - accuracy: 0 lowest, 1 low, 2 balanced, 3 high, 4 best.
+  ///   - distanceFilter: meters; 0 for every update.
+  ///   - engine: the engine of the calling isolate
+  ///     (`PlatformDispatcher.engineId`), or -1.
+  ///   - activityType: 0 other, 1 automotive navigation, 2 fitness,
+  ///     3 other navigation, 4 airborne.
+  @objc public static func startWatch(
+    _ id: Int, engine: Int, accuracy: Int, distanceFilter: Double, activityType: Int,
+    pausesAutomatically: Bool, port: Int64, post: DartPost
+  ) {
+    let settings = WatchConfig(
+      accuracy: accuracy, distanceFilter: distanceFilter, activityType: activityType,
+      pausesAutomatically: pausesAutomatically)
+    let key = WatchKey(engine: engine, id: id)
+    let callback = WatchCallbacks.register(key, WhereaboutsCallback(port: port, post: post))
+    LocationThread.shared.run {
+      LocationService.shared.startWatch(key: key, settings: settings, callback: callback)
+    }
+  }
+
+  /// Applies new settings to watch [id] of [engine] without stopping it.
+  @objc public static func updateWatch(
+    _ id: Int, engine: Int, accuracy: Int, distanceFilter: Double, activityType: Int,
+    pausesAutomatically: Bool
+  ) {
+    let settings = WatchConfig(
+      accuracy: accuracy, distanceFilter: distanceFilter, activityType: activityType,
+      pausesAutomatically: pausesAutomatically)
+    let key = WatchKey(engine: engine, id: id)
+    LocationThread.shared.run { LocationService.shared.updateWatch(key: key, settings: settings) }
+  }
+
+  /// Stops watch [id] of [engine]. When this returns, nothing more is posted
+  /// for it, so the caller may close its port. Posting stops right away;
+  /// stopping the updates waits at most 100 ms for the location thread and
+  /// otherwise finishes there.
+  @objc public static func stopWatch(_ id: Int, engine: Int) {
+    let key = WatchKey(engine: engine, id: id)
+    WatchCallbacks.remove(key)
+    LocationThread.shared.sync(timeout: 0.1) { LocationService.shared.stopWatch(key: key) }
   }
 }
 
@@ -98,6 +155,9 @@ enum ResultCode: Int {
   case missingUsageDescription = 4
   case error = 5
   case none = 6
+  case paused = 20
+  case resumed = 22
+  case signalLost = 23
 }
 
 /// Whether [location] has valid coordinates. Core Location marks invalid
@@ -192,6 +252,21 @@ final class LocationThread: Thread {
     CFRunLoopWakeUp(runLoop)
   }
 
+  /// Runs [block] on this thread and waits for it, at most [timeout]
+  /// seconds; after that it still runs, without being waited for.
+  func sync(timeout: TimeInterval, _ block: @escaping () -> Void) {
+    if Thread.current === self {
+      block()
+      return
+    }
+    let done = DispatchSemaphore(value: 0)
+    run {
+      block()
+      done.signal()
+    }
+    _ = done.wait(timeout: .now() + timeout)
+  }
+
   /// Runs [block] on this thread and waits for it. This thread never waits
   /// for another one, so this cannot deadlock.
   func sync(_ block: @escaping () -> Void) {
@@ -216,6 +291,7 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
   private var authorization = CLAuthorizationStatus.notDetermined
   private var servicesEnabled = true
   private var requests: [OneShotRequest] = []
+  private var watches: [WatchKey: WatchSession] = [:]
 
   /// Creates the state manager on first use; its delegate keeps the
   /// authorization and the service state up to date.
@@ -280,11 +356,317 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     }
   }
 
-  /// Drops the requests of [engine]; -1 (unknown) requests are kept.
+  /// Drops the requests and watches of [engine]; those of an unknown engine
+  /// (-1) are kept.
   func cancel(engine: Int) {
     let dropped = requests.filter { $0.engine == engine }
     requests.removeAll { $0.engine == engine }
     for request in dropped { request.cancel() }
+    for (key, watch) in watches where key.engine == engine {
+      watches.removeValue(forKey: key)
+      watch.stop()
+    }
+  }
+
+  func startWatch(key: WatchKey, settings: WatchConfig, callback: WatchCallback) {
+    // A watch with the same key that is still running (an isolate without an
+    // engine id reusing an id) is replaced.
+    watches.removeValue(forKey: key)?.stop()
+    // Stopped before it started.
+    guard callback.isActive else { return }
+    guard Bundle.main.object(forInfoDictionaryKey: "NSLocationWhenInUseUsageDescription") != nil
+    else {
+      callback.call { send($0, .missingUsageDescription) }
+      WatchCallbacks.remove(key, ifSame: callback)
+      return
+    }
+    _ = ensureState()
+    // Location services off is not an error for a watch: it waits for them.
+    if servicesEnabled && !authorized {
+      callback.call { send($0, .permissionMissing) }
+      WatchCallbacks.remove(key, ifSame: callback)
+      return
+    }
+    let watch = WatchSession(callback: callback, settings: settings) { [weak self] ended in
+      if self?.watches[key] === ended { self?.watches.removeValue(forKey: key) }
+      WatchCallbacks.remove(key, ifSame: callback)
+    }
+    watches[key] = watch
+    watch.start()
+  }
+
+  func updateWatch(key: WatchKey, settings: WatchConfig) {
+    watches[key]?.apply(settings)
+  }
+
+  func stopWatch(key: WatchKey) {
+    watches.removeValue(forKey: key)?.stop()
+  }
+}
+
+/// The callback of a watch. It can be withdrawn from any thread: once
+/// `clear()` returns, it is never called again, because calls happen under
+/// the same lock.
+final class WatchCallback {
+  private let lock = NSLock()
+  private var done: WhereaboutsCallback?
+
+  init(_ done: WhereaboutsCallback) { self.done = done }
+
+  var isActive: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return done != nil
+  }
+
+  /// Calls [deliver] with the callback unless it was withdrawn; whether it
+  /// was called.
+  @discardableResult
+  func call(_ deliver: (WhereaboutsCallback) -> Void) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let done else { return false }
+    deliver(done)
+    return true
+  }
+
+  func clear() {
+    lock.lock()
+    done = nil
+    lock.unlock()
+  }
+}
+
+/// A watch: the engine of the isolate that started it (-1 when unknown) and
+/// the id that isolate gave it.
+struct WatchKey: Hashable {
+  let engine: Int
+  let id: Int
+}
+
+/// The callbacks of the running watches, by key. Used from any thread.
+enum WatchCallbacks {
+  private static let lock = NSLock()
+  private static var callbacks: [WatchKey: WatchCallback] = [:]
+
+  /// Registers the callback of watch [key], withdrawing the one it replaces.
+  static func register(_ key: WatchKey, _ done: WhereaboutsCallback) -> WatchCallback {
+    let callback = WatchCallback(done)
+    lock.lock()
+    let replaced = callbacks.updateValue(callback, forKey: key)
+    lock.unlock()
+    replaced?.clear()
+    return callback
+  }
+
+  /// Withdraws the callback of watch [key].
+  static func remove(_ key: WatchKey) {
+    lock.lock()
+    let callback = callbacks.removeValue(forKey: key)
+    lock.unlock()
+    callback?.clear()
+  }
+
+  /// Withdraws [callback], and removes it if it is still the one of [key].
+  static func remove(_ key: WatchKey, ifSame callback: WatchCallback) {
+    lock.lock()
+    if callbacks[key] === callback { callbacks.removeValue(forKey: key) }
+    lock.unlock()
+    callback.clear()
+  }
+
+  /// Withdraws the callbacks of every watch of [engine].
+  static func clear(engine: Int) {
+    lock.lock()
+    let keys = callbacks.keys.filter { $0.engine == engine }
+    let dropped = keys.compactMap { callbacks.removeValue(forKey: $0) }
+    lock.unlock()
+    for callback in dropped { callback.clear() }
+  }
+}
+
+/// The settings of a watch, from `WhereaboutsBridge.startWatch`.
+struct WatchConfig {
+  let accuracy: Int
+  let distanceFilter: Double
+  let activityType: Int
+  let pausesAutomatically: Bool
+}
+
+/// One `watch()`: its own manager and `startUpdatingLocation()`. Used on
+/// `LocationThread` only.
+final class WatchSession: NSObject, CLLocationManagerDelegate {
+  /// With no distance filter, positions keep coming; this long without one
+  /// means the signal is lost.
+  static let signalLostAfter: TimeInterval = 30
+
+  private let manager = CLLocationManager()
+  private let callback: WatchCallback
+  private let onEnd: (WatchSession) -> Void
+  private var settings: WatchConfig
+  private var updating = false
+  private var signalLost = false
+  /// When the last position arrived (or updates started): the lost signal
+  /// is measured from it, since a cached position can carry an old time.
+  private var lastReceived = Date()
+  /// The time of the last position, which a lost signal reports.
+  private var lastPosition = Date()
+  private var timer: Timer?
+  /// Checks the permission again shortly before ending the watch.
+  private var permissionCheck: Timer?
+
+  init(
+    callback: WatchCallback, settings: WatchConfig,
+    onEnd: @escaping (WatchSession) -> Void
+  ) {
+    self.callback = callback
+    self.settings = settings
+    self.onEnd = onEnd
+  }
+
+  func start() {
+    configure()
+    manager.delegate = self
+    // Started also while location services are off.
+    begin()
+  }
+
+  /// Applies [settings] and starts the updates again, which also brings
+  /// them back after location services were off.
+  func apply(_ settings: WatchConfig) {
+    self.settings = settings
+    configure()
+    manager.stopUpdatingLocation()
+    begin()
+  }
+
+  /// Ends the watch without a callback.
+  func stop() {
+    callback.clear()
+    timer?.invalidate()
+    timer = nil
+    permissionCheck?.invalidate()
+    permissionCheck = nil
+    manager.delegate = nil
+    manager.stopUpdatingLocation()
+  }
+
+  private func configure() {
+    manager.desiredAccuracy = desiredAccuracy(settings.accuracy)
+    manager.distanceFilter =
+      settings.distanceFilter > 0 ? settings.distanceFilter : kCLDistanceFilterNone
+    manager.activityType = activityType(settings.activityType)
+    manager.pausesLocationUpdatesAutomatically = settings.pausesAutomatically
+  }
+
+  private func begin() {
+    updating = true
+    lastReceived = Date()
+    lastPosition = lastReceived
+    manager.startUpdatingLocation()
+    restartTimer()
+  }
+
+  private func restartTimer() {
+    timer?.invalidate()
+    timer = nil
+    guard updating, settings.distanceFilter <= 0 else { return }
+    let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.checkSignal() }
+    RunLoop.current.add(timer, forMode: .default)
+    self.timer = timer
+  }
+
+  private func checkSignal() {
+    if !signalLost && Date().timeIntervalSince(lastReceived) >= Self.signalLostAfter {
+      loseSignal()
+    }
+  }
+
+  private func loseSignal() {
+    signalLost = true
+    emit(.signalLost, detail: (lastPosition.timeIntervalSince1970 * 1000).rounded())
+  }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    // Locations with invalid coordinates are skipped.
+    for location in locations where isUsable(location) {
+      lastReceived = Date()
+      lastPosition = location.timestamp
+      signalLost = false
+      guard callback.call({ send($0, location) }) else { return }
+    }
+  }
+
+  func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    switch (error as? CLError)?.code {
+    // A position cannot be determined right now; updates go on.
+    case .locationUnknown?:
+      if !signalLost { loseSignal() }
+    case .denied?:
+      // Denied also comes when location services are turned off.
+      checkPermission()
+    default:
+      end(.error, detail: Double((error as NSError).code))
+    }
+  }
+
+  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    checkPermission()
+  }
+
+  /// Ends the watch if the permission is missing. Location services off also
+  /// reads as "not authorized"; that case is followed on the Dart side and
+  /// does not end the watch. Right after location services are turned back
+  /// on (or when the app returns to the foreground), a change or an error
+  /// from while they were off can still arrive, and the authorization may
+  /// not read as granted yet, so the answer is confirmed a second later.
+  private func checkPermission() {
+    guard permissionCheck == nil, permissionMissing else { return }
+    let timer = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
+      guard let self else { return }
+      self.permissionCheck = nil
+      if self.permissionMissing { self.end(.permissionMissing) }
+    }
+    RunLoop.current.add(timer, forMode: .default)
+    permissionCheck = timer
+  }
+
+  private var permissionMissing: Bool {
+    CLLocationManager.locationServicesEnabled() && !isAuthorized(manager.authorizationStatus)
+  }
+
+  func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {
+    timer?.invalidate()
+    timer = nil
+    emit(.paused)
+  }
+
+  func locationManagerDidResumeLocationUpdates(_ manager: CLLocationManager) {
+    lastReceived = Date()
+    restartTimer()
+    emit(.resumed)
+  }
+
+  private func emit(_ code: ResultCode, detail: Double = .nan) {
+    callback.call { send($0, code, detail: detail) }
+  }
+
+  /// Sends an event that ends the watch, then stops.
+  private func end(_ code: ResultCode, detail: Double = .nan) {
+    guard callback.call({ send($0, code, detail: detail) }) else { return }
+    stop()
+    onEnd(self)
+  }
+}
+
+/// The `CLActivityType` for an activity code of `WhereaboutsBridge`.
+func activityType(_ code: Int) -> CLActivityType {
+  switch code {
+  case 1: return .automotiveNavigation
+  case 2: return .fitness
+  case 3: return .otherNavigation
+  case 4: return .airborne
+  default: return .other
   }
 }
 

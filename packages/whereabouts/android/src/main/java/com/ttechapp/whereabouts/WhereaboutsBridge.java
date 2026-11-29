@@ -11,8 +11,10 @@ import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -38,14 +40,20 @@ public final class WhereaboutsBridge {
   static final int PLAY_SERVICES_UNAVAILABLE = 7;
   static final int NO_PROVIDER = 8;
 
-  /** Receives the result of {@link #current} or {@link #lastKnown}. */
+  /**
+   * Receives the result of {@link #current} or {@link #lastKnown}, or the
+   * events of a watch ({@link #startWatch}).
+   */
   @Keep
   public interface ResultListener {
     /**
      * @param code 0 position, 1 no permission, 2 location services off, 3 no
      *     position could be determined (timeout or no fix), 5 other error, 6 no
      *     position known ({@code lastKnown} only), 7 Google Play services
-     *     unavailable, 8 no location provider.
+     *     unavailable, 8 no location provider. Watch events: 21 paused by the
+     *     system, 22 resumed, 23 signal lost ({@code values[0]} is the time of
+     *     the last position, in milliseconds since 1970); codes 1, 5 and 8 end
+     *     a watch.
      * @param values for code 0, the position (see {@link Positions#encode}).
      * @param text for code 0, the provider; for codes 5 and 7, a message.
      */
@@ -57,6 +65,7 @@ public final class WhereaboutsBridge {
   @Nullable static Context context;
 
   private static final Set<Request> pending = new HashSet<>();
+  private static final Map<WatchKey, Watch> watches = new HashMap<>();
 
   /** Whether this build uses Google Play services. */
   public static boolean usesGms() {
@@ -104,6 +113,86 @@ public final class WhereaboutsBridge {
           Request request = start(engine, listener);
           if (request != null) LocationBackend.lastKnown(context, request);
         });
+  }
+
+  /**
+   * Starts position updates for watch {@code id} of {@code engine}: events go to
+   * {@code listener} until {@link #stopWatch}, or until an event that ends the watch. Each
+   * isolate numbers its own watches, so a watch is known by its engine and its id together.
+   *
+   * @param engine the engine of the calling isolate, or -1.
+   * @param accuracy 0 lowest, 1 low, 2 balanced, 3 high, 4 best.
+   * @param distanceFilter meters; 0 for every update.
+   * @param minUpdateIntervalMillis negative for the system default.
+   */
+  public static void startWatch(
+      long id,
+      long engine,
+      int accuracy,
+      double distanceFilter,
+      long intervalMillis,
+      long minUpdateIntervalMillis,
+      long maxUpdateDelayMillis,
+      @NonNull ResultListener listener) {
+    Watch.Config config =
+        new Watch.Config(
+            accuracy, distanceFilter, intervalMillis, minUpdateIntervalMillis, maxUpdateDelayMillis);
+    MAIN.post(
+        () -> {
+          Context c = context;
+          if (c == null) {
+            listener.onResult(ERROR, null, "The plugin is not attached to a Flutter engine.");
+            return;
+          }
+          if (!hasPermission(c)) {
+            listener.onResult(PERMISSION_MISSING, null, null);
+            return;
+          }
+          Watch watch = new Watch(id, engine, c, config, listener);
+          track(watch);
+          watch.start();
+        });
+  }
+
+  /** Applies new settings to watch {@code id} of {@code engine} without stopping it. */
+  public static void updateWatch(
+      long id,
+      long engine,
+      int accuracy,
+      double distanceFilter,
+      long intervalMillis,
+      long minUpdateIntervalMillis,
+      long maxUpdateDelayMillis) {
+    Watch.Config config =
+        new Watch.Config(
+            accuracy, distanceFilter, intervalMillis, minUpdateIntervalMillis, maxUpdateDelayMillis);
+    MAIN.post(
+        () -> {
+          Watch watch = watches.get(new WatchKey(engine, id));
+          if (watch != null) watch.update(config);
+        });
+  }
+
+  /** Stops watch {@code id} of {@code engine}; no event follows. */
+  public static void stopWatch(long id, long engine) {
+    MAIN.post(
+        () -> {
+          Watch watch = watches.remove(new WatchKey(engine, id));
+          if (watch != null) watch.stop();
+        });
+  }
+
+  /** Registers {@code watch} so that {@link #stopWatch} and engine changes reach it. */
+  static void track(@NonNull Watch watch) {
+    // A watch with the same key that is still running (an isolate without an engine id reusing
+    // an id) is replaced.
+    Watch replaced = watches.put(WatchKey.of(watch), watch);
+    if (replaced != null && replaced != watch) replaced.stop();
+  }
+
+  static void onWatchEnded(@NonNull Watch watch) {
+    WatchKey key = WatchKey.of(watch);
+    if (watches.get(key) == watch) watches.remove(key);
   }
 
   /** Checks the permission and creates the request; null if it already ended. */
@@ -199,12 +288,44 @@ public final class WhereaboutsBridge {
   // Called by WhereaboutsPlugin.
 
   /**
-   * Ends the pending requests of {@code engine}: it went away. The requests of
-   * other engines go on; requests of an unknown engine (-1) are kept.
+   * Ends the pending requests and stops the watches of {@code engine}: it went
+   * away. Other engines' requests and watches go on; those of an unknown
+   * engine (-1) are kept.
    */
   static void onEngineGone(long engine) {
     for (Request r : new ArrayList<>(pending)) {
       if (r.engine == engine) r.finish(ERROR, null, "The Flutter engine was detached.");
+    }
+    for (Watch w : new ArrayList<>(watches.values())) {
+      if (w.engine == engine) {
+        watches.remove(WatchKey.of(w));
+        w.stop();
+      }
+    }
+  }
+
+  /** A watch: the engine of the isolate that started it (-1 when unknown) and its id there. */
+  static final class WatchKey {
+    final long engine;
+    final long id;
+
+    WatchKey(long engine, long id) {
+      this.engine = engine;
+      this.id = id;
+    }
+
+    static WatchKey of(@NonNull Watch watch) {
+      return new WatchKey(watch.engine, watch.id);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof WatchKey && ((WatchKey) o).engine == engine && ((WatchKey) o).id == id;
+    }
+
+    @Override
+    public int hashCode() {
+      return 31 * Long.hashCode(engine) + Long.hashCode(id);
     }
   }
 }
