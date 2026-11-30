@@ -7,6 +7,7 @@ import static org.robolectric.Shadows.shadowOf;
 import android.Manifest;
 import android.app.Application;
 import android.os.Build;
+import android.os.Looper;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.After;
@@ -59,6 +60,16 @@ public class EngineTest {
     // The other engine's request still ends normally.
     two.finish(WhereaboutsBridge.NO_FIX, null, null);
     assertEquals(List.of(WhereaboutsBridge.NO_FIX), engine2);
+  }
+
+  @Test
+  public void detachEndsTheRequestsAHotRestartLeft() {
+    WhereaboutsBridge.start(1, (code, values, text) -> engine1.add(code));
+    WhereaboutsBridge.start(2, (code, values, text) -> engine2.add(code));
+    WhereaboutsBridge.detach(1);
+    shadowOf(Looper.getMainLooper()).idle();
+    assertEquals(List.of(WhereaboutsBridge.ERROR), engine1);
+    assertEquals(0, engine2.size());
   }
 
   @Test

@@ -3,6 +3,12 @@
 Location for Flutter apps on iOS, Android and the web, built on FFI and JNI
 (no platform channels).
 
+- **One call for a position:** `current` with a timeout on every platform,
+  or the position the device already knows.
+- **With or without Google Play services** on Android, chosen at build time.
+- **Testable:** `package:whereabouts/testing.dart` replaces the platform
+  with a fake in app tests.
+
 > **Status:** 0.0.x, in development. This version determines the current
 > and the last known position; watching positions is not implemented yet.
 > Do not depend on it until a release lists its features in the changelog.
@@ -15,7 +21,7 @@ Location for Flutter apps on iOS, Android and the web, built on FFI and JNI
 | | iOS | Android | Web |
 | --- | --- | --- | --- |
 | Minimum version | iOS 15.0 | Android 7.0 (API 24) | Browsers with the Geolocation API |
-| Build | Swift Package Manager only (no CocoaPods) | compileSdk 36, Android Gradle Plugin 9 | |
+| Build | Swift Package Manager or CocoaPods | compileSdk 36 | |
 | Location source | Core Location | Google Play services (default) or the platform `LocationManager` | Geolocation API |
 | `current` | ✓ | ✓ | ✓ |
 | `lastKnown` | ✓ | ✓ | |
@@ -62,6 +68,8 @@ whereabouts.useGms=false
 ## Usage
 
 ```dart
+import 'package:whereabouts/whereabouts.dart';
+
 try {
   final position = await Whereabouts.current();
   print('${position.latitude}, ${position.longitude}');
@@ -78,8 +86,9 @@ try {
 
 `current` gives up after `timeout`, 15 seconds by default, with a
 `LocationTimeoutException`; it never waits forever. On iOS a single
-position can take a few seconds, up to about 10, while the device works
-towards the requested `accuracy`.
+position can take several seconds while the device works towards the
+requested `accuracy`; if that takes too long, iOS returns a less accurate
+position.
 
 With `maxAge`, `current` returns a position the device already has, if it
 is no older than `maxAge`, instead of determining a new one:
@@ -144,6 +153,12 @@ settings (`activeWatches`), and records every call (`calls`, `callCount`).
 
 ## Platform limits
 
+- Calls from isolates without a Flutter engine (for example started with
+  `Isolate.spawn`) are not supported.
+- During development, the results of requests still running when you hot
+  restart are dropped. Their native work ends once the restarted app first
+  calls whereabouts.
+
 ### iOS
 
 - Foreground ("when in use") location only: the package does not use the
@@ -156,13 +171,15 @@ settings (`activeWatches`), and records every call (`calls`, `callCount`).
 - On devices without Google Play services (not installed or not genuine),
   the platform `LocationManager` is used instead. While Play services is
   updating, disabled or outdated, calls throw `UnavailableException`.
+- With only approximate location allowed, a new position can take a long
+  time to come, with or without Google Play services: `current` may end
+  with `LocationTimeoutException`. Pass `maxAge` to accept a recent
+  position, or use `lastKnown`.
 
 ### Web
 
 - Browsers allow the Geolocation API only on HTTPS pages (or localhost);
   elsewhere `current` throws `UnavailableException`.
-- Some browsers, such as Safari, may show the permission prompt only when
-  the request starts from a user action like a tap.
 - The `timeout` of `current` starts once the user has answered the
   permission prompt, so a slow answer does not end the request. The user
   has `promptTimeout` (60 seconds by default) to answer; after that,

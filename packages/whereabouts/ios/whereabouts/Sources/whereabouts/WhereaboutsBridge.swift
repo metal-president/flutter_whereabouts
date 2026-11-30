@@ -1,7 +1,13 @@
 import CoreLocation
 import Foundation
 
-/// The callback of `WhereaboutsBridge`: a result code, then the position.
+/// `Dart_PostCObject` (`NativeApi.postCObject` in Dart): posts a message to a
+/// Dart port from any thread. A post to a closed port is dropped, so a result
+/// for an isolate that is gone (after a hot restart) never reaches it.
+public typealias DartPost = @convention(c) (Int64, UnsafeMutableRawPointer?) -> Int8
+
+/// Where `WhereaboutsBridge` sends a result: a Dart port. Each message is a
+/// list of 15 doubles: a result code, then the position.
 ///
 /// Codes: 0 position, 1 no permission, 2 location services off, 3 no
 /// position could be determined (timeout or no fix), 4 Info.plist has no
@@ -13,14 +19,40 @@ import Foundation
 /// altitude, its accuracy, altitude above mean sea level, its accuracy,
 /// speed, speed accuracy, course, course accuracy, flags (1 source
 /// information known, 2 simulated, 4 from an accessory), floor.
-public typealias WhereaboutsCallback = @convention(c) (
-  Int, Double, Double, Double, Double, Double, Double, Double, Double, Double, Double, Double,
-  Double, Double, Double
-) -> Void
+struct WhereaboutsCallback {
+  let port: Int64
+  let post: DartPost
+
+  /// Posts the code and the values as a `Float64List`.
+  func callAsFunction(
+    _ code: Int, _ v0: Double, _ v1: Double, _ v2: Double, _ v3: Double, _ v4: Double,
+    _ v5: Double, _ v6: Double, _ v7: Double, _ v8: Double, _ v9: Double, _ v10: Double,
+    _ v11: Double, _ v12: Double, _ v13: Double
+  ) {
+    var values = [
+      Double(code), v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13,
+    ]
+    values.withUnsafeMutableBytes { data in
+      // A Dart_CObject of type Dart_CObject_kTypedData (7) holding
+      // Dart_TypedData_kFloat64 (11) values; Dart copies it before
+      // Dart_PostCObject returns.
+      withUnsafeTemporaryAllocation(byteCount: 32, alignment: 8) { object in
+        let base = object.baseAddress!
+        base.initializeMemory(as: UInt8.self, repeating: 0, count: 32)
+        base.storeBytes(of: Int32(7), as: Int32.self)
+        base.storeBytes(of: Int32(11), toByteOffset: 8, as: Int32.self)
+        base.storeBytes(of: data.count / MemoryLayout<Double>.size, toByteOffset: 16, as: Int.self)
+        base.storeBytes(of: data.baseAddress, toByteOffset: 24, as: UnsafeMutableRawPointer?.self)
+        _ = post(port, base)
+      }
+    }
+  }
+}
 
 /// Location services, called from Dart through FFIgen bindings.
 ///
-/// Every call ends with exactly one callback, on any thread. Only the
+/// Every call ends with exactly one result, posted to the port it names
+/// (`port`, posted with `post`) from any thread. Only the
 /// "when in use" authorization is used; the "always" APIs are never
 /// referenced.
 @objc(WhereaboutsBridge)
@@ -33,8 +65,9 @@ public final class WhereaboutsBridge: NSObject {
   ///   - engine: the engine of the calling isolate
   ///     (`PlatformDispatcher.engineId`), or -1.
   @objc public static func current(
-    _ accuracy: Int, timeoutMillis: Int, engine: Int, done: WhereaboutsCallback
+    _ accuracy: Int, timeoutMillis: Int, engine: Int, port: Int64, post: DartPost
   ) {
+    let done = WhereaboutsCallback(port: port, post: post)
     LocationThread.shared.run {
       LocationService.shared.current(
         accuracy: accuracy, timeoutMillis: timeoutMillis, engine: engine, done: done)
@@ -42,13 +75,15 @@ public final class WhereaboutsBridge: NSObject {
   }
 
   /// The last position Core Location knows (`CLLocationManager.location`).
-  @objc public static func lastKnown(_ done: WhereaboutsCallback) {
+  @objc public static func lastKnown(_ port: Int64, post: DartPost) {
+    let done = WhereaboutsCallback(port: port, post: post)
     LocationThread.shared.run { LocationService.shared.lastKnown(done: done) }
   }
 
-  /// Drops the pending callbacks of [engine] without calling them: the
-  /// isolate that would receive them is gone. Other engines' requests go on.
-  /// Returns once nothing more is sent to that engine.
+  /// Drops the pending requests of [engine] without sending their results:
+  /// the isolate that would receive them is gone (the engine went away, or a hot
+  /// restart replaced the isolate). Other engines' requests go on. Returns
+  /// once nothing more is sent to that engine.
   @objc public static func detach(_ engine: Int) {
     LocationThread.shared.sync { LocationService.shared.cancel(engine: engine) }
   }
@@ -63,6 +98,12 @@ enum ResultCode: Int {
   case missingUsageDescription = 4
   case error = 5
   case none = 6
+}
+
+/// Whether [location] has valid coordinates. Core Location marks invalid
+/// ones with a negative horizontal accuracy.
+func isUsable(_ location: CLLocation) -> Bool {
+  location.horizontalAccuracy >= 0 && CLLocationCoordinate2DIsValid(location.coordinate)
 }
 
 /// Encodes a location for `WhereaboutsCallback`.
@@ -232,7 +273,7 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
       send(done, code)
       return
     }
-    if let location = ensureState().location {
+    if let location = ensureState().location, isUsable(location) {
       send(done, location)
     } else {
       send(done, .none)
@@ -276,7 +317,9 @@ final class OneShotRequest: NSObject, CLLocationManagerDelegate {
   }
 
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-    guard let location = locations.last else { return }
+    // A location with invalid coordinates is skipped; the timer still ends
+    // the request if no valid one comes.
+    guard let location = locations.last(where: isUsable) else { return }
     finish { send($0, location) }
   }
 
