@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:whereabouts/whereabouts.dart';
 
@@ -34,6 +36,51 @@ class _LocationPageState extends State<LocationPage> {
   String _result = 'Tap a button.';
   bool _busy = false;
 
+  double _distanceFilter = 0;
+  LocationWatch? _watch;
+  StreamSubscription<LocationEvent>? _subscription;
+  final List<String> _events = [];
+
+  WatchSettings get _watchSettings =>
+      WatchSettings(accuracy: _accuracy, distanceFilter: _distanceFilter);
+
+  void _startWatch() {
+    final watch = Whereabouts.watch(_watchSettings);
+    setState(() {
+      _watch = watch;
+      _events.clear();
+    });
+    _subscription = watch.events.listen(
+      (event) => _addEvent(event.toString()),
+      onError: (Object e) => _addEvent('error: $e'),
+      onDone: () {
+        _addEvent('done');
+        if (mounted) setState(() => _watch = null);
+      },
+    );
+  }
+
+  Future<void> _stopWatch() async {
+    await _subscription?.cancel();
+    _subscription = null;
+    if (mounted) setState(() => _watch = null);
+  }
+
+  void _addEvent(String text) {
+    if (!mounted) return;
+    final time = TimeOfDay.now().format(context);
+    setState(() {
+      _events.insert(0, '$time  $text');
+      if (_events.length > 20) _events.removeLast();
+    });
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
   Future<void> _run(String label, Future<Object?> Function() call) async {
     setState(() {
       _busy = true;
@@ -67,7 +114,12 @@ class _LocationPageState extends State<LocationPage> {
               for (final a in Accuracy.values)
                 DropdownMenuItem(value: a, child: Text('Accuracy: ${a.name}')),
             ],
-            onChanged: _busy ? null : (a) => setState(() => _accuracy = a!),
+            onChanged: _busy
+                ? null
+                : (a) {
+                    setState(() => _accuracy = a!);
+                    _watch?.update(_watchSettings);
+                  },
           ),
           const SizedBox(height: 8),
           FilledButton(
@@ -99,6 +151,33 @@ class _LocationPageState extends State<LocationPage> {
           ),
           const SizedBox(height: 16),
           SelectableText(_result, key: const Key('result')),
+          const Divider(height: 32),
+          Text('Watch', style: Theme.of(context).textTheme.titleMedium),
+          DropdownButton<double>(
+            value: _distanceFilter,
+            items: [
+              for (final d in const [0.0, 10.0, 100.0])
+                DropdownMenuItem(
+                  value: d,
+                  child: Text('Distance filter: ${d.toInt()} m'),
+                ),
+            ],
+            onChanged: (d) {
+              setState(() => _distanceFilter = d!);
+              // Applied while the watch runs, without subscribing again.
+              _watch?.update(_watchSettings);
+            },
+          ),
+          _watch == null
+              ? FilledButton(
+                  onPressed: _startWatch,
+                  child: const Text('Start watching'),
+                )
+              : FilledButton.tonal(
+                  onPressed: _stopWatch,
+                  child: const Text('Stop watching'),
+                ),
+          for (final e in _events) Text(e, key: ValueKey(e)),
         ],
       ),
     );

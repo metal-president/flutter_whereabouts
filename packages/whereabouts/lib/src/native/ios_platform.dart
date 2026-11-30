@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:grant_location/grant_location.dart' show grant, GrantLocation;
+
 import '../accuracy.dart';
 import '../events.dart';
 import '../exceptions.dart';
@@ -9,6 +11,8 @@ import '../settings.dart';
 import 'engine.dart';
 import 'ios_bindings.g.dart' as ios;
 import 'ios_port.dart';
+import 'ios_watch.dart';
+import 'service_tracking.dart';
 import 'native_result.dart';
 
 /// The iOS platform: Core Location through the Swift `WhereaboutsBridge`.
@@ -23,6 +27,7 @@ final class IosWhereaboutsPlatform extends WhereaboutsPlatform {
     Duration? maxAge,
     Duration promptTimeout = const Duration(seconds: 60),
   }) async {
+    await checkServiceStatusOf(grant.location.serviceStatus);
     // maxAge is applied by Whereabouts.current through lastKnown.
     final result = await _call(
       (port) => ios.WhereaboutsBridge.current(
@@ -50,9 +55,13 @@ final class IosWhereaboutsPlatform extends WhereaboutsPlatform {
     WatchSettings settings, {
     required void Function(LocationEvent event) onEvent,
     required void Function(WhereaboutsException error) onError,
-  }) => throw const UnavailableException(
-    UnavailableReason.unsupportedPlatform,
-    'Watching positions is not implemented on iOS yet.',
+  }) => ServiceTrackingWatch(
+    settings: settings,
+    serviceStatus: grant.location.serviceStatusChanges,
+    start: (onEvent, onError) =>
+        IosPlatformWatch(settings, onEvent: onEvent, onError: onError),
+    onEvent: onEvent,
+    onError: onError,
   );
 }
 

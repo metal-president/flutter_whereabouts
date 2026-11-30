@@ -25,4 +25,9 @@ final class LocationBackend {
   static void lastKnown(@NonNull Context context, @NonNull WhereaboutsBridge.Request request) {
     PlatformLocation.lastKnown(context, request);
   }
+
+  @NonNull
+  static Watch.Updates watchUpdates(@NonNull Context context, @NonNull Watch watch) {
+    return PlatformLocation.watchUpdates(watch);
+  }
 }

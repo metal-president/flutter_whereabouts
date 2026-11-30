@@ -8,6 +8,10 @@ import com.google.android.gms.common.GoogleApiAvailability;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.location.CurrentLocationRequest;
 import com.google.android.gms.location.FusedLocationProviderClient;
+import com.google.android.gms.location.LocationAvailability;
+import com.google.android.gms.location.LocationCallback;
+import com.google.android.gms.location.LocationRequest;
+import com.google.android.gms.location.LocationResult;
 import com.google.android.gms.location.LocationServices;
 import com.google.android.gms.location.Priority;
 import com.google.android.gms.tasks.CancellationTokenSource;
@@ -94,6 +98,142 @@ final class LocationBackend {
       request.finish(WhereaboutsBridge.PERMISSION_MISSING, null, null);
     } catch (RuntimeException e) {
       fail(request, e);
+    }
+  }
+
+  /** How often a watch paused for Play services checks whether it is back. */
+  static final long PLAY_SERVICES_RETRY_MILLIS = 10_000;
+
+  /**
+   * Watch updates from Play services, or from the platform on devices without
+   * Play services. While Play services cannot be used (updating, disabled,
+   * disconnected, ...) the watch is paused (code 21) and resumes (code 22)
+   * once it can.
+   */
+  @Nullable
+  static Watch.Updates watchUpdates(@NonNull Context context, @NonNull Watch watch) {
+    if (usesPlatformInstead(playServicesStatus(context))) {
+      return PlatformLocation.watchUpdates(watch);
+    }
+    return new GmsWatchUpdates(context, watch);
+  }
+
+  /** Watch updates from the fused location provider of Play services. */
+  private static final class GmsWatchUpdates implements Watch.Updates {
+    private final Context context;
+    private final Watch watch;
+    private final FusedLocationProviderClient client;
+    private final AvailabilitySignal signal;
+    @Nullable private Watch.Config config;
+    private boolean registered;
+
+    private final Runnable retry =
+        new Runnable() {
+          @Override
+          public void run() {
+            Watch.Config c = config;
+            if (c != null) register(c);
+          }
+        };
+
+    private final LocationCallback callback =
+        new LocationCallback() {
+          @Override
+          public void onLocationResult(@NonNull LocationResult result) {
+            signal.position();
+            for (android.location.Location l : result.getLocations()) watch.position(l);
+          }
+
+          @Override
+          public void onLocationAvailability(@NonNull LocationAvailability availability) {
+            // Location services off is followed on the Dart side, which also
+            // drops the lost signal then.
+            if (availability.isLocationAvailable()) {
+              signal.available();
+            } else {
+              signal.unavailable();
+            }
+          }
+        };
+
+    GmsWatchUpdates(@NonNull Context context, @NonNull Watch watch) {
+      this.context = context;
+      this.watch = watch;
+      this.client = client(context);
+      this.signal = new AvailabilitySignal(watch::lostSignal);
+    }
+
+    @Override
+    public void request(@NonNull Watch.Config config) {
+      this.config = config;
+      register(config);
+    }
+
+    @SuppressWarnings("MissingPermission")
+    private void register(@NonNull Watch.Config config) {
+      WhereaboutsBridge.MAIN.removeCallbacks(retry);
+      if (playServicesStatus(context) != ConnectionResult.SUCCESS) {
+        pause();
+        return;
+      }
+      LocationRequest.Builder builder =
+          new LocationRequest.Builder(priority(config.accuracy), config.intervalMillis)
+              .setMinUpdateDistanceMeters((float) config.distanceFilter)
+              .setMaxUpdateDelayMillis(config.maxUpdateDelayMillis);
+      if (config.minUpdateIntervalMillis >= 0) {
+        builder.setMinUpdateIntervalMillis(config.minUpdateIntervalMillis);
+      }
+      registered = true;
+      signal.started(config.intervalMillis);
+      try {
+        client
+            .requestLocationUpdates(builder.build(), WhereaboutsBridge.MAIN::post, callback)
+            .addOnSuccessListener(ignored -> watch.resumedBySystem())
+            .addOnFailureListener(this::failed);
+      } catch (RuntimeException e) {
+        // Thrown at once rather than through the task, for example from the
+        // retry timer: end the watch instead of the app.
+        failed(e);
+      }
+    }
+
+    private void failed(@NonNull Exception e) {
+      if (e instanceof SecurityException) {
+        watch.end(WhereaboutsBridge.PERMISSION_MISSING, null);
+      } else if (e instanceof ApiException) {
+        // Disconnected, updating and the like: wait for it.
+        unregister();
+        pause();
+      } else {
+        watch.end(WhereaboutsBridge.ERROR, e.toString());
+      }
+    }
+
+    /** Pauses the watch until Play services can be used again. */
+    private void pause() {
+      watch.pausedBySystem();
+      WhereaboutsBridge.MAIN.removeCallbacks(retry);
+      WhereaboutsBridge.MAIN.postDelayed(retry, PLAY_SERVICES_RETRY_MILLIS);
+    }
+
+    private void unregister() {
+      signal.cancel();
+      if (registered) {
+        registered = false;
+        client.removeLocationUpdates(callback);
+      }
+    }
+
+    @Override
+    public void remove() {
+      config = null;
+      WhereaboutsBridge.MAIN.removeCallbacks(retry);
+      unregister();
+    }
+
+    @Override
+    public boolean needsSignalTimer() {
+      return false;
     }
   }
 

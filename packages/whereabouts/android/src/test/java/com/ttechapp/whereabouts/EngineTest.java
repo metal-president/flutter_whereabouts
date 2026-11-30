@@ -73,6 +73,78 @@ public class EngineTest {
   }
 
   @Test
+  public void anEngineGoingAwayStopsOnlyItsOwnWatches() {
+    WatchTestSupport one = new WatchTestSupport(1);
+    WatchTestSupport two = new WatchTestSupport(2);
+    WhereaboutsBridge.onEngineGone(1);
+    assertEquals(1, one.removals);
+    assertEquals(0, two.removals);
+    two.watch.stop();
+  }
+
+  @Test
+  public void watchesOfTwoEnginesMayShareAnId() {
+    // Every isolate numbers its own watches from 1.
+    WatchTestSupport one = new WatchTestSupport(1, 1);
+    WatchTestSupport two = new WatchTestSupport(2, 1);
+    WhereaboutsBridge.stopWatch(1, 2);
+    shadowOf(Looper.getMainLooper()).idle();
+    assertEquals(0, one.removals);
+    assertEquals(1, two.removals);
+
+    WhereaboutsBridge.stopWatch(1, 1);
+    shadowOf(Looper.getMainLooper()).idle();
+    assertEquals(1, one.removals);
+  }
+
+  @Test
+  public void aWatchWithTheSameKeyReplacesTheRunningOne() {
+    WatchTestSupport first = new WatchTestSupport(-1, 1);
+    WatchTestSupport second = new WatchTestSupport(-1, 1);
+    assertEquals(1, first.removals);
+    assertEquals(0, second.removals);
+
+    WhereaboutsBridge.stopWatch(1, -1);
+    shadowOf(Looper.getMainLooper()).idle();
+    assertEquals(1, second.removals);
+  }
+
+  /** A watch of {@code engine} with fake updates, registered with the bridge. */
+  private static final class WatchTestSupport implements Watch.Updates {
+    final Watch watch;
+    int removals;
+
+    WatchTestSupport(long engine) {
+      this(engine, 100 + engine);
+    }
+
+    WatchTestSupport(long engine, long id) {
+      watch =
+          new Watch(
+              id,
+              engine,
+              WhereaboutsBridge.context,
+              new Watch.Config(3, 0, 5000, -1, 0),
+              (code, values, text) -> {});
+      WhereaboutsBridge.track(watch);
+      watch.start(this);
+    }
+
+    @Override
+    public void request(@androidx.annotation.NonNull Watch.Config config) {}
+
+    @Override
+    public void remove() {
+      removals++;
+    }
+
+    @Override
+    public boolean needsSignalTimer() {
+      return false;
+    }
+  }
+
+  @Test
   public void requestsOfAnUnknownEngineAreKept() {
     WhereaboutsBridge.start(-1, (code, values, text) -> unknown.add(code));
     WhereaboutsBridge.onEngineGone(1);

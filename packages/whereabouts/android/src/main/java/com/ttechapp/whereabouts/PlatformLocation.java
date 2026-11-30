@@ -137,6 +137,116 @@ final class PlatformLocation {
     Positions.deliver(request, best, WhereaboutsBridge.NONE);
   }
 
+  /**
+   * Watch updates from the platform {@code LocationManager}. A provider that
+   * is turned off stays registered.
+   */
+  @NonNull
+  static Watch.Updates watchUpdates(@NonNull Watch watch) {
+    return new Watch.Updates() {
+      @Nullable private LocationListener listener;
+      @Nullable private LocationManager lm;
+      @Nullable private String provider;
+
+      @Override
+      @SuppressWarnings("MissingPermission")
+      public void request(@NonNull Watch.Config config) {
+        LocationManager m = manager(watch.context);
+        String p = m == null ? null : watchProvider(watch.context, m, config.accuracy);
+        if (p == null) {
+          // The device has no location provider at all.
+          watch.end(WhereaboutsBridge.NO_PROVIDER, null);
+          return;
+        }
+        // Every method is implemented: before Android 11 LocationListener
+        // has no default methods.
+        LocationListener l =
+            new LocationListener() {
+              @Override
+              public void onLocationChanged(@NonNull Location location) {
+                watch.position(location);
+              }
+
+              @Override
+              public void onStatusChanged(String name, int status, Bundle extras) {}
+
+              @Override
+              public void onProviderEnabled(@NonNull String name) {}
+
+              @Override
+              public void onProviderDisabled(@NonNull String name) {
+                // Only this provider went off: switch to one that is on.
+                // Location services off as a whole is followed on the Dart
+                // side.
+                if (WhereaboutsBridge.serviceEnabled(watch.context)) watch.update(watch.config());
+              }
+            };
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          requestS(m, p, config, l);
+        } else {
+          m.requestLocationUpdates(
+              p, config.intervalMillis, (float) config.distanceFilter, l, Looper.getMainLooper());
+        }
+        lm = m;
+        listener = l;
+        provider = p;
+      }
+
+      @Override
+      public void remove() {
+        LocationManager m = lm;
+        LocationListener l = listener;
+        lm = null;
+        listener = null;
+        provider = null;
+        if (m != null && l != null) m.removeUpdates(l);
+      }
+
+      @Override
+      public boolean needsSignalTimer() {
+        return true;
+      }
+    };
+  }
+
+  /**
+   * The provider for a watch: the one {@link #provider} picks, or, while
+   * every provider is off, the first one the device has, to wait on. Null if
+   * the device has none.
+   */
+  @Nullable
+  static String watchProvider(@NonNull Context context, @NonNull LocationManager lm, int accuracy) {
+    String enabled = provider(context, lm, accuracy);
+    if (enabled != null) return enabled;
+    List<String> all = lm.getAllProviders();
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        && all.contains(LocationManager.FUSED_PROVIDER)) {
+      return LocationManager.FUSED_PROVIDER;
+    }
+    boolean fine = WhereaboutsBridge.hasFinePermission(context);
+    if (fine && all.contains(LocationManager.GPS_PROVIDER)) return LocationManager.GPS_PROVIDER;
+    if (all.contains(LocationManager.NETWORK_PROVIDER)) return LocationManager.NETWORK_PROVIDER;
+    return null;
+  }
+
+  @RequiresApi(Build.VERSION_CODES.S)
+  @SuppressWarnings("MissingPermission")
+  private static void requestS(
+      @NonNull LocationManager lm,
+      @NonNull String provider,
+      @NonNull Watch.Config config,
+      @NonNull LocationListener listener) {
+    LocationRequest.Builder builder =
+        new LocationRequest.Builder(config.intervalMillis)
+            .setQuality(quality(config.accuracy))
+            .setMinUpdateDistanceMeters((float) config.distanceFilter)
+            .setMaxUpdateDelayMillis(config.maxUpdateDelayMillis);
+    if (config.minUpdateIntervalMillis >= 0) {
+      builder.setMinUpdateIntervalMillis(config.minUpdateIntervalMillis);
+    }
+    lm.requestLocationUpdates(provider, builder.build(), MAIN_EXECUTOR, listener);
+  }
+
   @Nullable
   private static LocationManager manager(@NonNull Context context) {
     return (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);

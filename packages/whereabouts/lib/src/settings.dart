@@ -174,14 +174,15 @@ final class IosWatchSettings {
   /// Creates settings.
   const IosWatchSettings({
     this.activityType = IosActivityType.other,
-    this.pausesAutomatically = true,
+    this.pausesAutomatically = false,
   });
 
   /// The kind of movement (`CLLocationManager.activityType`).
   final IosActivityType activityType;
 
   /// Whether iOS may pause updates while the device does not move
-  /// (`pausesLocationUpdatesAutomatically`, true by default on iOS). A
+  /// (`pausesLocationUpdatesAutomatically`). False by default here, although
+  /// iOS defaults to true: iOS does not resume paused updates by itself. A
   /// pause is reported as `Paused(PauseReason.automatic)`.
   final bool pausesAutomatically;
 

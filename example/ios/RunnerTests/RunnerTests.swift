@@ -126,4 +126,51 @@ final class WhereaboutsBridgeTests: XCTestCase {
     // before the detach (for example without permission).
     XCTAssertTrue(result.count == 1 || result.count == 2, "codes \(result)")
   }
+
+  private func startWatch(_ id: Int, engine: Int) throws {
+    let start = NSSelectorFromString(
+      "startWatch:engine:accuracy:distanceFilter:activityType:pausesAutomatically:port:post:")
+    typealias Start =
+      @convention(c) (AnyClass, Selector, Int, Int, Int, Double, Int, Bool, Int64, Post) -> Void
+    let imp = try XCTUnwrap(class_getMethodImplementation(object_getClass(bridge), start))
+    unsafeBitCast(imp, to: Start.self)(
+      bridge, start, id, engine, 3, 0, 0, true, port, recordResult)
+  }
+
+  private func stopWatch(_ id: Int, engine: Int) throws {
+    let stop = NSSelectorFromString("stopWatch:engine:")
+    typealias Stop = @convention(c) (AnyClass, Selector, Int, Int) -> Void
+    let imp = try XCTUnwrap(class_getMethodImplementation(object_getClass(bridge), stop))
+    unsafeBitCast(imp, to: Stop.self)(bridge, stop, id, engine)
+  }
+
+  func testStoppedWatchPostsNoMore() throws {
+    try startWatch(7, engine: 1)
+
+    let running = codes(after: 1.5)
+    // Positions, a lost signal or an error that ended the watch.
+    XCTAssertTrue(running.allSatisfy { [0, 1, 23].contains($0) }, "codes \(running)")
+
+    let began = Date()
+    try stopWatch(7, engine: 1)
+    // It waits for the location thread at most about 100 ms.
+    XCTAssertLessThan(Date().timeIntervalSince(began), 0.2)
+
+    // stopWatch returns once the bridge posts nothing more.
+    let atStop = codes(after: 0).count
+    XCTAssertEqual(codes(after: 1.5).count, atStop)
+  }
+
+  func testWatchesOfTwoEnginesMayShareAnId() throws {
+    // Every isolate numbers its own watches from 1, so both engines use id 1.
+    try startWatch(1, engine: 41)
+    try startWatch(1, engine: 42)
+    _ = codes(after: 1.5)
+    try stopWatch(1, engine: 41)
+    try stopWatch(1, engine: 42)
+
+    // Both watches stopped: neither posts any more.
+    let atStop = codes(after: 0).count
+    XCTAssertEqual(codes(after: 1.5).count, atStop)
+  }
 }

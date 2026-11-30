@@ -40,7 +40,8 @@ const _$jniVersionCheck = jni$_.JniVersionCheck(1, 2);
 
 /// from: `com.ttechapp.whereabouts.WhereaboutsBridge$ResultListener`
 ///
-/// Receives the result of \#current or \#lastKnown.
+/// Receives the result of \#current or \#lastKnown, or the
+/// events of a watch (\#startWatch).
 extension type WhereaboutsBridge$ResultListener._(jni$_.JObject _$this)
     implements jni$_.JObject {
   static final _class = jni$_.JClass.forName(
@@ -164,7 +165,10 @@ extension WhereaboutsBridge$ResultListener$$Methods
   /// @param code 0 position, 1 no permission, 2 location services off, 3 no
   ///     position could be determined (timeout or no fix), 5 other error, 6 no
   ///     position known ({@code lastKnown} only), 7 Google Play services
-  ///     unavailable, 8 no location provider.
+  ///     unavailable, 8 no location provider. Watch events: 21 paused by the
+  ///     system, 22 resumed, 23 signal lost ({@code values[0]} is the time of
+  ///     the last position, in milliseconds since 1970); codes 1, 5 and 8 end
+  ///     a watch.
   ///@param values for code 0, the position (see Positions\#encode).
   ///@param text for code 0, the provider; for codes 5 and 7, a message.
   void onResult(
@@ -390,6 +394,176 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
       engine,
       _$listener.pointer,
     ).check();
+  }
+
+  static final _id_startWatch = _class.staticMethodId(
+    r'startWatch',
+    r'(JJIDJJJLcom/ttechapp/whereabouts/WhereaboutsBridge$ResultListener;)V',
+  );
+
+  static final _startWatch =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<
+                  (
+                    jni$_.Int64,
+                    jni$_.Int64,
+                    jni$_.Int32,
+                    jni$_.Double,
+                    jni$_.Int64,
+                    jni$_.Int64,
+                    jni$_.Int64,
+                    jni$_.Pointer<jni$_.Void>,
+                  )
+                >,
+              )
+            >
+          >('globalEnv_CallStaticVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              core$_.int,
+              core$_.int,
+              core$_.int,
+              core$_.double,
+              core$_.int,
+              core$_.int,
+              core$_.int,
+              jni$_.Pointer<jni$_.Void>,
+            )
+          >();
+
+  /// from: `static public void startWatch(long id, long engine, int accuracy, double distanceFilter, long intervalMillis, long minUpdateIntervalMillis, long maxUpdateDelayMillis, com.ttechapp.whereabouts.WhereaboutsBridge$ResultListener listener)`
+  ///
+  /// Starts position updates for watch {@code id} of {@code engine}: events go to
+  /// {@code listener} until \#stopWatch, or until an event that ends the watch. Each
+  /// isolate numbers its own watches, so a watch is known by its engine and its id together.
+  ///@param engine the engine of the calling isolate, or -1.
+  ///@param accuracy 0 lowest, 1 low, 2 balanced, 3 high, 4 best.
+  ///@param distanceFilter meters; 0 for every update.
+  ///@param minUpdateIntervalMillis negative for the system default.
+  static void startWatch(
+    core$_.int id,
+    core$_.int engine,
+    core$_.int accuracy,
+    core$_.double distanceFilter,
+    core$_.int intervalMillis,
+    core$_.int minUpdateIntervalMillis,
+    core$_.int maxUpdateDelayMillis,
+    WhereaboutsBridge$ResultListener listener,
+  ) {
+    final _$$classRef = _class.reference;
+    final _$listener = listener.reference;
+    _startWatch(
+      _$$classRef.pointer,
+      _id_startWatch.pointer,
+      id,
+      engine,
+      accuracy,
+      distanceFilter,
+      intervalMillis,
+      minUpdateIntervalMillis,
+      maxUpdateDelayMillis,
+      _$listener.pointer,
+    ).check();
+  }
+
+  static final _id_updateWatch = _class.staticMethodId(
+    r'updateWatch',
+    r'(JJIDJJJ)V',
+  );
+
+  static final _updateWatch =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<
+                  (
+                    jni$_.Int64,
+                    jni$_.Int64,
+                    jni$_.Int32,
+                    jni$_.Double,
+                    jni$_.Int64,
+                    jni$_.Int64,
+                    jni$_.Int64,
+                  )
+                >,
+              )
+            >
+          >('globalEnv_CallStaticVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              core$_.int,
+              core$_.int,
+              core$_.int,
+              core$_.double,
+              core$_.int,
+              core$_.int,
+              core$_.int,
+            )
+          >();
+
+  /// from: `static public void updateWatch(long id, long engine, int accuracy, double distanceFilter, long intervalMillis, long minUpdateIntervalMillis, long maxUpdateDelayMillis)`
+  ///
+  /// Applies new settings to watch {@code id} of {@code engine} without stopping it.
+  static void updateWatch(
+    core$_.int id,
+    core$_.int engine,
+    core$_.int accuracy,
+    core$_.double distanceFilter,
+    core$_.int intervalMillis,
+    core$_.int minUpdateIntervalMillis,
+    core$_.int maxUpdateDelayMillis,
+  ) {
+    final _$$classRef = _class.reference;
+    _updateWatch(
+      _$$classRef.pointer,
+      _id_updateWatch.pointer,
+      id,
+      engine,
+      accuracy,
+      distanceFilter,
+      intervalMillis,
+      minUpdateIntervalMillis,
+      maxUpdateDelayMillis,
+    ).check();
+  }
+
+  static final _id_stopWatch = _class.staticMethodId(r'stopWatch', r'(JJ)V');
+
+  static final _stopWatch =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<(jni$_.Int64, jni$_.Int64)>,
+              )
+            >
+          >('globalEnv_CallStaticVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              core$_.int,
+              core$_.int,
+            )
+          >();
+
+  /// from: `static public void stopWatch(long id, long engine)`
+  ///
+  /// Stops watch {@code id} of {@code engine}; no event follows.
+  static void stopWatch(core$_.int id, core$_.int engine) {
+    final _$$classRef = _class.reference;
+    _stopWatch(_$$classRef.pointer, _id_stopWatch.pointer, id, engine).check();
   }
 
   static final _id_detach = _class.staticMethodId(r'detach', r'(J)V');
