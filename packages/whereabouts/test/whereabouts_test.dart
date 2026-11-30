@@ -4,6 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:whereabouts/testing.dart';
 import 'package:whereabouts/whereabouts.dart';
 
+/// Like the web platform: bounds the timeout of `current` itself.
+class _SelfTimedFake extends FakeWhereabouts {
+  @override
+  bool get handlesTimeout => true;
+}
+
 Position _position({DateTime? timestamp, double latitude = 35}) => Position(
   latitude: latitude,
   longitude: 139,
@@ -21,10 +27,6 @@ void main() {
       );
       await expectLater(Whereabouts.current(), throwsA(unsupported));
       await expectLater(Whereabouts.lastKnown(), throwsA(unsupported));
-      await expectLater(
-        Whereabouts.requestServiceEnable(),
-        throwsA(unsupported),
-      );
       await expectLater(
         Whereabouts.watch().events,
         emitsInOrder([emitsError(unsupported), emitsDone]),
@@ -128,6 +130,76 @@ void main() {
         );
       });
 
+      test('asks for a fresh position when there is no cache', () async {
+        // The web has no last known position.
+        final fresh = _position(latitude: 2);
+        fake
+          ..lastKnownError = const UnavailableException(
+            UnavailableReason.unsupportedPlatform,
+            'no cache',
+          )
+          ..setCurrent(fresh);
+        expect(
+          await Whereabouts.current(maxAge: const Duration(minutes: 1)),
+          fresh,
+        );
+      });
+
+      test(
+        'a platform that bounds the timeout itself is not cut short',
+        () async {
+          final slow = _SelfTimedFake();
+          WhereaboutsTesting.install(slow);
+          final p = _position();
+          slow.onCurrent(
+            (_, _) =>
+                Future.delayed(const Duration(milliseconds: 120), () => p),
+          );
+          expect(
+            await Whereabouts.current(
+              timeout: const Duration(milliseconds: 40),
+            ),
+            p,
+          );
+        },
+      );
+
+      test('passes every option to the platform', () async {
+        fake
+          ..lastKnownPosition = null
+          ..setCurrent(_position());
+        await Whereabouts.current(
+          accuracy: Accuracy.low,
+          maxAge: const Duration(seconds: 30),
+          promptTimeout: const Duration(seconds: 90),
+        );
+        final request = fake.currentRequests.single;
+        expect(request.accuracy, Accuracy.low);
+        expect(request.maxAge, const Duration(seconds: 30));
+        expect(request.promptTimeout, const Duration(seconds: 90));
+        expect(request.timeout <= Whereabouts.defaultCurrentTimeout, isTrue);
+        fake.clearCalls();
+        expect(fake.currentRequests, isEmpty);
+      });
+
+      test('promptTimeout is 60 seconds by default', () async {
+        fake.setCurrent(_position());
+        await Whereabouts.current();
+        expect(
+          fake.currentRequests.single.promptTimeout,
+          const Duration(seconds: 60),
+        );
+        expect(Whereabouts.defaultPromptTimeout, const Duration(seconds: 60));
+      });
+
+      test('rejects a non-positive promptTimeout', () {
+        expect(
+          () => Whereabouts.current(promptTimeout: Duration.zero),
+          throwsArgumentError,
+        );
+        expect(fake.calls, isEmpty);
+      });
+
       test('rejects a non-positive timeout', () {
         expect(
           () => Whereabouts.current(timeout: Duration.zero),
@@ -146,12 +218,6 @@ void main() {
         Whereabouts.lastKnown(),
         throwsA(isA<ServiceDisabledException>()),
       );
-    });
-
-    test('requestServiceEnable returns the set result', () async {
-      expect(await Whereabouts.requestServiceEnable(), isTrue);
-      fake.serviceEnableResult = false;
-      expect(await Whereabouts.requestServiceEnable(), isFalse);
     });
 
     group('watch', () {

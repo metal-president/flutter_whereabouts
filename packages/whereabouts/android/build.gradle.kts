@@ -50,6 +50,20 @@ android {
             // LocationManager only.
             java.srcDir(if (useGms) "src/gms/java" else "src/platform/java")
         }
+        getByName("test") {
+            java.srcDir(if (useGms) "src/testGms/java" else "src/testPlatform/java")
+        }
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.testLogging {
+                    events("passed", "skipped", "failed")
+                }
+            }
+        }
     }
 
     lint {
@@ -64,4 +78,6 @@ dependencies {
     if (useGms) {
         implementation("com.google.android.gms:play-services-location:21.4.0")
     }
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
 }

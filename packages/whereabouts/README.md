@@ -1,29 +1,33 @@
 # whereabouts
 
-Location for Flutter apps on iOS and Android, built on FFI and JNI (no
-platform channels).
+Location for Flutter apps on iOS, Android and the web, built on FFI and JNI
+(no platform channels).
 
-> **Status:** 0.0.x, in development. This version defines the API but has
-> no iOS or Android implementation yet: every call fails with
-> `UnavailableException`. Do not depend on it until a release lists its
-> features in the changelog.
+> **Status:** 0.0.x, in development. This version determines the current
+> and the last known position; watching positions is not implemented yet.
+> Do not depend on it until a release lists its features in the changelog.
 
 ## Platform support
 
 **Requirements:** Flutter 3.50+ (Dart 3.14+), iOS 15.0+, Android 7.0
-(API 24)+.
+(API 24)+. On the web, pages must be served over HTTPS (or from localhost).
 
-| | iOS | Android |
-| --- | --- | --- |
-| Minimum version | iOS 15.0 | Android 7.0 (API 24) |
-| Build | Swift Package Manager only (no CocoaPods) | compileSdk 36, Android Gradle Plugin 9 |
-| Location source | Core Location | Google Play services (default) or the platform `LocationManager` |
+| | iOS | Android | Web |
+| --- | --- | --- | --- |
+| Minimum version | iOS 15.0 | Android 7.0 (API 24) | Browsers with the Geolocation API |
+| Build | Swift Package Manager only (no CocoaPods) | compileSdk 36, Android Gradle Plugin 9 | |
+| Location source | Core Location | Google Play services (default) or the platform `LocationManager` | Geolocation API |
+| `current` | ✓ | ✓ | ✓ |
+| `lastKnown` | ✓ | ✓ | |
 
 ## Getting started
 
 ```bash
 flutter pub add whereabouts
 ```
+
+whereabouts does not ask for the location permission. Ask for it before
+calling; without it, calls throw `PermissionMissingException`.
 
 ### iOS
 
@@ -53,6 +57,40 @@ this line to your app's `android/gradle.properties`:
 
 ```properties
 whereabouts.useGms=false
+```
+
+## Usage
+
+```dart
+try {
+  final position = await Whereabouts.current();
+  print('${position.latitude}, ${position.longitude}');
+} on PermissionMissingException {
+  // Ask for the location permission, then try again.
+} on ServiceDisabledException {
+  // Ask the user to turn location services on.
+} on LocationTimeoutException {
+  // No position in time: try again, or use lastKnown.
+} on WhereaboutsException catch (e) {
+  print(e);
+}
+```
+
+`current` gives up after `timeout`, 15 seconds by default, with a
+`LocationTimeoutException`; it never waits forever. On iOS a single
+position can take a few seconds, up to about 10, while the device works
+towards the requested `accuracy`.
+
+With `maxAge`, `current` returns a position the device already has, if it
+is no older than `maxAge`, instead of determining a new one:
+
+```dart
+// A position from the last minute is good enough.
+final recent = await Whereabouts.current(maxAge: const Duration(minutes: 1));
+
+// What the device already knows, or null; it may be old.
+final last = await Whereabouts.lastKnown();
+print('${recent.timestamp} ${last?.timestamp}');
 ```
 
 ## Testing
@@ -99,7 +137,8 @@ void main() {
 ```
 
 `FakeWhereabouts` also sets the last known position (`lastKnownPosition`),
-a handler for `current` (`onCurrent`, for example to test a timeout), ends
+a handler for `current` (`onCurrent`, for example to test a timeout),
+records the options of each `current` call (`currentRequests`), ends
 watches with an error (`emitError`), shows the running watches and their
 settings (`activeWatches`), and records every call (`calls`, `callCount`).
 
@@ -114,6 +153,23 @@ settings (`activeWatches`), and records every call (`calls`, `callCount`).
 
 - The package declares no foreground service, so it does not keep location
   running in the background by itself.
+- On devices without Google Play services (not installed or not genuine),
+  the platform `LocationManager` is used instead. While Play services is
+  updating, disabled or outdated, calls throw `UnavailableException`.
+
+### Web
+
+- Browsers allow the Geolocation API only on HTTPS pages (or localhost);
+  elsewhere `current` throws `UnavailableException`.
+- Some browsers, such as Safari, may show the permission prompt only when
+  the request starts from a user action like a tap.
+- The `timeout` of `current` starts once the user has answered the
+  permission prompt, so a slow answer does not end the request. The user
+  has `promptTimeout` (60 seconds by default) to answer; after that,
+  `current` throws `LocationTimeoutException`. iOS and Android ignore
+  `promptTimeout`, since whereabouts shows no permission prompt there.
+- There is no last known position: `lastKnown` throws
+  `UnavailableException`. Use `current` with `maxAge` instead.
 
 ## Privacy
 

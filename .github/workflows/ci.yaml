@@ -81,6 +81,73 @@ jobs:
       - run: flutter build apk --debug -Pwhereabouts.useGms=${{ matrix.gms }}
         working-directory: example
 
+  # JVM tests (Robolectric) of the Java code, with and without Google Play
+  # services.
+  android-unit-test:
+    needs: changes
+    # Skipped for docs-only pull requests; runs if the check itself failed.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, beta]
+        gms: [true, false]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
+          channel: ${{ matrix.channel }}
+          cache: true
+      - run: flutter build apk --config-only
+        working-directory: example
+      - name: Test every plugin with Java tests
+        working-directory: example/android
+        run: |
+          tasks=""
+          for dir in ../../packages/*/; do
+            if [ -d "$dir/android/src/test" ]; then
+              tasks="$tasks :$(basename "$dir"):testDebugUnitTest"
+            fi
+          done
+          ./gradlew $tasks -Pwhereabouts.useGms=${{ matrix.gms }}
+
+  # Tests of the web platform, in Chrome.
+  web-test:
+    needs: changes
+    # Skipped for docs-only pull requests; runs if the check itself failed.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, beta]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
+          channel: ${{ matrix.channel }}
+          cache: true
+      - run: flutter pub get
+      - name: Test every package that has web tests
+        run: |
+          for dir in packages/*/; do
+            if [ -f "$dir/test/web_test.dart" ]; then
+              (cd "$dir" && flutter test --platform chrome test/web_test.dart)
+            fi
+          done
+
   android-lint:
     needs: changes
     # Skipped for docs-only pull requests; runs if the check itself failed.
