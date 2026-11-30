@@ -106,6 +106,10 @@ final class CurrentRequest {
 /// });
 /// ```
 class FakeWhereabouts extends WhereaboutsPlatform {
+  /// Creates a fake with no results set: `Whereabouts.current` throws until
+  /// a test sets one, and `Whereabouts.lastKnown` returns null.
+  FakeWhereabouts();
+
   Future<Position> Function(Accuracy accuracy, Duration timeout)? _current;
   final _watches = <_FakeWatch>[];
   final _calls = <WhereaboutsCall>[];
