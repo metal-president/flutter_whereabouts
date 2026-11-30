@@ -1,8 +1,6 @@
-## 0.0.1
+## 0.1.0
 
-- Package skeleton.
-- API types: `Accuracy`, `Coordinates`, `Position`, `LocationEvent`,
-  `WhereaboutsException`, `WatchSettings`.
+- First release.
 - `Whereabouts.current` on iOS (Core Location), Android (Google Play
   services, or the platform `LocationManager` with `whereabouts.useGms=false`)
   and the web (Geolocation API), with a timeout on every platform.
@@ -10,7 +8,9 @@
 - `Whereabouts.watch` on iOS and Android: position updates with pause,
   resume, signal-lost and location-services events, settings changed while
   running, and recovery after location services are turned back on.
-- `IosWatchSettings.pausesAutomatically` is false by default.
 - `Whereabouts.distanceBetween` and `bearingBetween` on the WGS 84
   ellipsoid.
 - `FakeWhereabouts` for app tests (`package:whereabouts/testing.dart`).
+- iOS builds with Swift Package Manager or CocoaPods.
+- The README lists the platform limits, such as foreground location only,
+  approximate location on Android and hot restart during development.
