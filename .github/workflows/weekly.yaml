@@ -13,6 +13,8 @@ permissions:
 jobs:
   build-ios-beta:
     runs-on: macos-latest
+    # A hung beta toolchain must not hold a macOS runner for hours.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,6 +23,7 @@ jobs:
         with:
           channel: beta
           cache: true
+      - run: flutter --version
       - run: xcodebuild -version
       - run: flutter build ios --simulator --debug
         working-directory: example
