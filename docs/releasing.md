@@ -25,7 +25,8 @@ Every release of the packages in this repository follows these steps.
    CI compiles the Dart examples of every package README
    (`tool/check_readme_snippets.dart`); this review covers what it cannot.
 4. **Minimum OS check.** Run the example by hand on the oldest supported iOS
-   simulator (iOS 15): every feature must work and nothing may crash.
+   simulator (iOS 15), or, when it can no longer be installed, the oldest one
+   that can: every feature must work and nothing may crash.
 5. **Pull request.** Bump versions and changelogs, open a PR and wait for
    all CI jobs to pass, then squash-merge.
 6. **Publish** from a clean, up-to-date `main`: `dart pub publish --dry-run`

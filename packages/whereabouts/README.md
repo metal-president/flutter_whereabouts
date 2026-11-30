@@ -11,8 +11,7 @@ Location for Flutter apps on iOS, Android and the web, built on FFI and JNI
 - **Testable:** `package:whereabouts/testing.dart` replaces the platform
   with a fake in app tests.
 
-> **Status:** 0.0.x, in development. Do not depend on it until a release
-> lists its features in the changelog.
+> **Status:** 0.1.x. Breaking changes come with a new minor version (0.2.0).
 
 ## Platform support
 
@@ -34,8 +33,23 @@ Location for Flutter apps on iOS, Android and the web, built on FFI and JNI
 flutter pub add whereabouts
 ```
 
-whereabouts does not ask for the location permission. Ask for it before
-calling; without it, calls throw `PermissionMissingException`.
+whereabouts does not ask for the location permission and does not turn
+location services on. Ask with a permission package before calling, for
+example [grant_location](https://pub.dev/packages/grant_location):
+
+```dart
+import 'package:grant_location/grant_location.dart';
+
+final result = await grant.location.request();
+if (result.status.isUsable) {
+  final position = await Whereabouts.current();
+}
+```
+
+Without the permission, calls throw `PermissionMissingException`; with
+location services off, `ServiceDisabledException`. On Android,
+[grant_location_gms](https://pub.dev/packages/grant_location_gms) asks the
+user to turn location services on with the Google Play services dialog.
 
 ### iOS
 

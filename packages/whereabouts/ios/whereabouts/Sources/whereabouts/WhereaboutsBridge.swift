@@ -6,6 +6,10 @@ import Foundation
 /// for an isolate that is gone (after a hot restart) never reaches it.
 public typealias DartPost = @convention(c) (Int64, UnsafeMutableRawPointer?) -> Int8
 
+/// Bytes allocated for a `Dart_CObject`: more than the struct takes on a
+/// 64-bit platform.
+let dartCObjectSize = 64
+
 /// Where `WhereaboutsBridge` sends a result: a Dart port. Each message is a
 /// list of 15 doubles: a result code, then the position.
 ///
@@ -41,10 +45,16 @@ struct WhereaboutsCallback {
     values.withUnsafeMutableBytes { data in
       // A Dart_CObject of type Dart_CObject_kTypedData (7) holding
       // Dart_TypedData_kFloat64 (11) values; Dart copies it before
-      // Dart_PostCObject returns.
-      withUnsafeTemporaryAllocation(byteCount: 32, alignment: 8) { object in
+      // Dart_PostCObject returns. The header of the Dart SDK is not visible
+      // here, so the struct is laid out by hand for the 64-bit ABI: type
+      // (int32) at 0, then the value union at 8, whose as_typed_data holds
+      // type (int32) at 8, length (intptr_t, in elements) at 16 and values
+      // (pointer) at 24. The whole struct is smaller than 64 bytes; all of
+      // it is allocated and zeroed, so nothing past the fields used is left
+      // undefined.
+      withUnsafeTemporaryAllocation(byteCount: dartCObjectSize, alignment: 8) { object in
         let base = object.baseAddress!
-        base.initializeMemory(as: UInt8.self, repeating: 0, count: 32)
+        base.initializeMemory(as: UInt8.self, repeating: 0, count: dartCObjectSize)
         base.storeBytes(of: Int32(7), as: Int32.self)
         base.storeBytes(of: Int32(11), toByteOffset: 8, as: Int32.self)
         base.storeBytes(of: data.count / MemoryLayout<Double>.size, toByteOffset: 16, as: Int.self)
