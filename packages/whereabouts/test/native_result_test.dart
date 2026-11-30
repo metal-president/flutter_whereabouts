@@ -207,5 +207,42 @@ void main() {
         throwsA(isA<UnavailableException>()),
       );
     });
+
+    test('a position with invalid values is an error, not a crash', () {
+      final values = _values();
+      for (final (index, value) in [
+        (0, 91.0), // latitude
+        (0, -180.0), // latitude of an invalid Core Location coordinate
+        (1, double.nan), // longitude
+        (2, -1.0), // horizontal accuracy: negative means invalid on iOS
+        (2, double.infinity),
+        (3, 1e17), // timestamp beyond what DateTime holds
+        (3, double.nan),
+      ]) {
+        final broken = [...values]..[index] = value;
+        expect(
+          () => _decode(NativeCode.position, values: broken),
+          throwsA(isA<UnavailableException>()),
+          reason: 'value $value at $index',
+        );
+        // lastKnown treats it as no position.
+        expect(
+          decodeNativeResult(
+            (code: NativeCode.position, values: broken, text: null),
+            ios: true,
+            timeout: Duration.zero,
+            invalidAsNone: true,
+          ),
+          isNull,
+        );
+      }
+    });
+
+    test('infinite optional values are unknown', () {
+      final values = _values(speed: double.infinity)..[13] = double.infinity;
+      final p = _decode(NativeCode.position, values: values)!;
+      expect(p.speed, isNull);
+      expect(p.floor, isNull);
+    });
   });
 }

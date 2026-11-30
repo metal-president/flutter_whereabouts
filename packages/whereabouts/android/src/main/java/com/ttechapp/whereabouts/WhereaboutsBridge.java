@@ -187,6 +187,15 @@ public final class WhereaboutsBridge {
     }
   }
 
+  /**
+   * Ends the requests of {@code engine} that an earlier Dart isolate of that engine left behind
+   * (after a hot restart), without calling back. Dart calls it once per isolate, before its first
+   * request.
+   */
+  public static void detach(long engine) {
+    MAIN.post(() -> onEngineGone(engine));
+  }
+
   // Called by WhereaboutsPlugin.
 
   /**

@@ -47,6 +47,7 @@ final class AndroidWhereaboutsPlatform extends WhereaboutsPlatform {
     ),
     ios: false,
     timeout: Duration.zero,
+    invalidAsNone: true,
   );
 
   @override
@@ -65,6 +66,7 @@ final class AndroidWhereaboutsPlatform extends WhereaboutsPlatform {
 Future<NativeResult> _call(
   void Function(android.WhereaboutsBridge$ResultListener listener) start,
 ) {
+  dropStaleRequests(android.WhereaboutsBridge.detach);
   final result = Completer<NativeResult>();
   start(
     android.WhereaboutsBridge$ResultListener.implement(

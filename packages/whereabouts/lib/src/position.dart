@@ -30,8 +30,9 @@ final class Coordinates {
 
 /// A position reported by the device.
 ///
-/// Values the device did not report are null. Accuracies are radii in
-/// meters (68% confidence), except [headingAccuracy], which is in degrees.
+/// Values the device did not report are null. Accuracies are in meters,
+/// except [headingAccuracy], which is in degrees. Android and the web define
+/// them at 68% confidence; iOS states it for the vertical accuracy only.
 @immutable
 final class Position {
   /// Creates a position. [timestamp] is stored in UTC.

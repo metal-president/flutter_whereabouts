@@ -1,4 +1,5 @@
 import '../exceptions.dart';
+import '../fix_check.dart';
 import '../position.dart';
 
 /// Result codes shared by the Swift and Java bridges.
@@ -33,6 +34,9 @@ typedef NativeResult = ({int code, List<double>? values, String? text});
 /// Turns a bridge result into a position, null (code 6, no position known)
 /// or a thrown [WhereaboutsException].
 ///
+/// A position with values out of range (see [isValidFix]) is null when
+/// [invalidAsNone] is true, and otherwise an [UnavailableException].
+///
 /// The values are, in order: latitude, longitude, horizontal accuracy,
 /// timestamp (milliseconds since 1970, UTC), ellipsoidal altitude, its
 /// accuracy, altitude above mean sea level, its accuracy, speed, speed
@@ -44,11 +48,18 @@ Position? decodeNativeResult(
   NativeResult result, {
   required bool ios,
   required Duration timeout,
+  bool invalidAsNone = false,
 }) {
   final values = result.values;
   switch (result.code) {
     case NativeCode.position when values != null && values.length >= 14:
-      return _position(values, ios: ios, provider: ios ? null : result.text);
+      final position = _position(
+        values,
+        ios: ios,
+        provider: ios ? null : result.text,
+      );
+      if (position != null || invalidAsNone) return position;
+      throw invalidPosition;
     case NativeCode.none:
       return null;
     case NativeCode.permissionMissing:
@@ -89,22 +100,34 @@ Position? decodeNativeResult(
   }
 }
 
-Position _position(
+/// The error for a position whose values are out of range.
+const invalidPosition = UnavailableException(
+  UnavailableReason.other,
+  'The platform reported a position with invalid values.',
+);
+
+/// The position of [v], or null if its values are out of range.
+Position? _position(
   List<double> v, {
   required bool ios,
   required String? provider,
 }) {
-  double? opt(int i) => v[i].isNaN ? null : v[i];
-  final flags = v[12].isNaN ? 0 : v[12].toInt();
+  if (!isValidFix(
+    latitude: v[0],
+    longitude: v[1],
+    accuracy: v[2],
+    timestampMillis: v[3],
+  )) {
+    return null;
+  }
+  double? opt(int i) => finiteOrNull(v[i]);
+  final flags = v[12].isFinite ? v[12].toInt() : 0;
   final hasSource = flags & NativeFlag.sourceInformation != 0;
   return Position(
     latitude: v[0],
     longitude: v[1],
     horizontalAccuracy: v[2],
-    timestamp: DateTime.fromMillisecondsSinceEpoch(
-      v[3].isNaN ? 0 : v[3].round(),
-      isUtc: true,
-    ),
+    timestamp: DateTime.fromMillisecondsSinceEpoch(v[3].round(), isUtc: true),
     ellipsoidalAltitude: opt(4),
     ellipsoidalAltitudeAccuracy: opt(5),
     altitudeMsl: opt(6),

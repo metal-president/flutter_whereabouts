@@ -7,6 +7,7 @@ import 'package:web/web.dart' as web;
 import '../accuracy.dart';
 import '../events.dart';
 import '../exceptions.dart';
+import '../fix_check.dart';
 import '../platform.dart';
 import '../position.dart';
 import '../settings.dart';
@@ -62,7 +63,14 @@ final class WebWhereaboutsPlatform extends WhereaboutsPlatform {
     unawaited(_followPermission(limits, () => result.isCompleted));
     web.window.navigator.geolocation.getCurrentPosition(
       ((web.GeolocationPosition p) {
-        finish(() => result.complete(positionFromWeb(p)));
+        finish(() {
+          final position = positionFromWeb(p);
+          if (position != null) {
+            result.complete(position);
+          } else {
+            result.completeError(invalidWebPosition);
+          }
+        });
       }).toJS,
       ((web.GeolocationPositionError e) {
         finish(
@@ -127,21 +135,35 @@ Future<void> _followPermission(
   }).toJS;
 }
 
-/// Converts a browser position. The Geolocation API reports the altitude
-/// above the WGS 84 ellipsoid.
-Position positionFromWeb(web.GeolocationPosition p) {
+/// The error for a browser position whose values are out of range.
+const invalidWebPosition = UnavailableException(
+  UnavailableReason.other,
+  'The browser reported a position with invalid values.',
+);
+
+/// Converts a browser position, or returns null if its values are out of
+/// range (see [isValidFix]). The Geolocation API reports the altitude above
+/// the WGS 84 ellipsoid.
+Position? positionFromWeb(web.GeolocationPosition p) {
   final c = p.coords;
-  final heading = c.heading;
+  if (!isValidFix(
+    latitude: c.latitude,
+    longitude: c.longitude,
+    accuracy: c.accuracy,
+    timestampMillis: p.timestamp,
+  )) {
+    return null;
+  }
   return Position(
     latitude: c.latitude,
     longitude: c.longitude,
     horizontalAccuracy: c.accuracy,
     timestamp: DateTime.fromMillisecondsSinceEpoch(p.timestamp, isUtc: true),
-    ellipsoidalAltitude: c.altitude,
-    ellipsoidalAltitudeAccuracy: c.altitudeAccuracy,
-    speed: c.speed,
-    // NaN while the device is not moving.
-    heading: heading == null || heading.isNaN ? null : heading,
+    ellipsoidalAltitude: finiteOrNull(c.altitude),
+    ellipsoidalAltitudeAccuracy: finiteOrNull(c.altitudeAccuracy),
+    speed: finiteOrNull(c.speed),
+    // Null while stationary (NaN in older browsers).
+    heading: finiteOrNull(c.heading),
   );
 }
 

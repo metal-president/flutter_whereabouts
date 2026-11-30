@@ -11,7 +11,8 @@ import 'package:ffi/ffi.dart' as pkg_ffi;
 const _$objcVersionCheck = objc.ObjCVersionCheck(9, 6);
 
 /// Location services, called from Dart through FFIgen bindings.
-/// Every call ends with exactly one callback, on any thread. Only the
+/// Every call ends with exactly one result, posted to the port it names
+/// (<code>port</code>, posted with <code>post</code>) from any thread. Only the
 /// “when in use” authorization is used; the “always” APIs are never
 /// referenced.
 extension type WhereaboutsBridge._(objc.ObjCObject object$)
@@ -66,72 +67,45 @@ extension type WhereaboutsBridge._(objc.ObjCObject object$)
     int accuracy, {
     required int timeoutMillis,
     required int engine,
+    required int port,
     required ffi.Pointer<
-      ffi.NativeFunction<
-        ffi.Void Function(
-          ffi.Long,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-        )
-      >
+      ffi.NativeFunction<ffi.Int8 Function(ffi.Int64, ffi.Pointer<ffi.Void>)>
     >
-    done,
+    post,
   }) {
-    _objc_msgSend_10u1d4t(
+    _objc_msgSend_1jfg3db(
       _class_WhereaboutsBridge,
-      _sel_current_timeoutMillis_engine_done_,
+      _sel_current_timeoutMillis_engine_port_post_,
       accuracy,
       timeoutMillis,
       engine,
-      done,
+      port,
+      post,
     );
   }
 
-  /// Drops the pending callbacks of [engine] without calling them: the
-  /// isolate that would receive them is gone. Other engines’ requests go on.
-  /// Returns once nothing more is sent to that engine.
+  /// Drops the pending requests of [engine] without sending their results:
+  /// the isolate that would receive them is gone (the engine went away, or a hot
+  /// restart replaced the isolate). Other engines’ requests go on. Returns
+  /// once nothing more is sent to that engine.
   static void detach(int engine) {
     _objc_msgSend_4sp4xj(_class_WhereaboutsBridge, _sel_detach_, engine);
   }
 
   /// The last position Core Location knows (<code>CLLocationManager.location</code>).
   static void lastKnown(
-    ffi.Pointer<
-      ffi.NativeFunction<
-        ffi.Void Function(
-          ffi.Long,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-          ffi.Double,
-        )
-      >
+    int port, {
+    required ffi.Pointer<
+      ffi.NativeFunction<ffi.Int8 Function(ffi.Int64, ffi.Pointer<ffi.Void>)>
     >
-    done,
-  ) {
-    _objc_msgSend_p21oe3(_class_WhereaboutsBridge, _sel_lastKnown_, done);
+    post,
+  }) {
+    _objc_msgSend_1aertzx(
+      _class_WhereaboutsBridge,
+      _sel_lastKnown_post_,
+      port,
+      post,
+    );
   }
 
   /// new
@@ -171,69 +145,6 @@ final _class_WhereaboutsBridge = objc.getClass(
     _class_WhereaboutsBridge_raw,
   ).cast(),
 );
-final _objc_msgSend_10u1d4t = objc.msgSendPointer
-    .cast<
-      ffi.NativeFunction<
-        ffi.Void Function(
-          ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Pointer<objc.ObjCSelector>,
-          ffi.Long,
-          ffi.Long,
-          ffi.Long,
-          ffi.Pointer<
-            ffi.NativeFunction<
-              ffi.Void Function(
-                ffi.Long,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-              )
-            >
-          >,
-        )
-      >
-    >()
-    .asFunction<
-      void Function(
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        ffi.Pointer<objc.ObjCSelector>,
-        int,
-        int,
-        int,
-        ffi.Pointer<
-          ffi.NativeFunction<
-            ffi.Void Function(
-              ffi.Long,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-            )
-          >
-        >,
-      )
-    >();
 final _objc_msgSend_151sglz = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
@@ -266,6 +177,33 @@ final _objc_msgSend_19nvye5 = objc.msgSendPointer
         ffi.Pointer<objc.ObjCObjectImpl>,
       )
     >();
+final _objc_msgSend_1aertzx = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Int64,
+          ffi.Pointer<
+            ffi.NativeFunction<
+              ffi.Int8 Function(ffi.Int64, ffi.Pointer<ffi.Void>)
+            >
+          >,
+        )
+      >
+    >()
+    .asFunction<
+      void Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        int,
+        ffi.Pointer<
+          ffi.NativeFunction<
+            ffi.Int8 Function(ffi.Int64, ffi.Pointer<ffi.Void>)
+          >
+        >,
+      )
+    >();
 final _objc_msgSend_1cwp428 = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
@@ -281,6 +219,39 @@ final _objc_msgSend_1cwp428 = objc.msgSendPointer
         ffi.Pointer<objc.ObjCObjectImpl>,
         ffi.Pointer<objc.ObjCSelector>,
         ffi.Pointer<objc.NSZone>,
+      )
+    >();
+final _objc_msgSend_1jfg3db = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Long,
+          ffi.Long,
+          ffi.Long,
+          ffi.Int64,
+          ffi.Pointer<
+            ffi.NativeFunction<
+              ffi.Int8 Function(ffi.Int64, ffi.Pointer<ffi.Void>)
+            >
+          >,
+        )
+      >
+    >()
+    .asFunction<
+      void Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        int,
+        int,
+        int,
+        int,
+        ffi.Pointer<
+          ffi.NativeFunction<
+            ffi.Int8 Function(ffi.Int64, ffi.Pointer<ffi.Void>)
+          >
+        >,
       )
     >();
 final _objc_msgSend_4sp4xj = objc.msgSendPointer
@@ -300,72 +271,15 @@ final _objc_msgSend_4sp4xj = objc.msgSendPointer
         int,
       )
     >();
-final _objc_msgSend_p21oe3 = objc.msgSendPointer
-    .cast<
-      ffi.NativeFunction<
-        ffi.Void Function(
-          ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Pointer<objc.ObjCSelector>,
-          ffi.Pointer<
-            ffi.NativeFunction<
-              ffi.Void Function(
-                ffi.Long,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-              )
-            >
-          >,
-        )
-      >
-    >()
-    .asFunction<
-      void Function(
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        ffi.Pointer<objc.ObjCSelector>,
-        ffi.Pointer<
-          ffi.NativeFunction<
-            ffi.Void Function(
-              ffi.Long,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-            )
-          >
-        >,
-      )
-    >();
 late final _sel_alloc = objc.registerName("alloc");
 late final _sel_allocWithZone_ = objc.registerName("allocWithZone:");
-late final _sel_current_timeoutMillis_engine_done_ = objc.registerName(
-  "current:timeoutMillis:engine:done:",
+late final _sel_current_timeoutMillis_engine_port_post_ = objc.registerName(
+  "current:timeoutMillis:engine:port:post:",
 );
 late final _sel_detach_ = objc.registerName("detach:");
 late final _sel_init = objc.registerName("init");
 late final _sel_isKindOfClass_ = objc.registerName("isKindOfClass:");
-late final _sel_lastKnown_ = objc.registerName("lastKnown:");
+late final _sel_lastKnown_post_ = objc.registerName("lastKnown:post:");
 late final _sel_new = objc.registerName("new");
 typedef instancetype = ffi.Pointer<objc.ObjCObjectImpl>;
 typedef Dartinstancetype = objc.ObjCObject;

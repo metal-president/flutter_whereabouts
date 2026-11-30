@@ -391,6 +391,36 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
       _$listener.pointer,
     ).check();
   }
+
+  static final _id_detach = _class.staticMethodId(r'detach', r'(J)V');
+
+  static final _detach =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<(jni$_.Int64,)>,
+              )
+            >
+          >('globalEnv_CallStaticVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              core$_.int,
+            )
+          >();
+
+  /// from: `static public void detach(long engine)`
+  ///
+  /// Ends the requests of {@code engine} that an earlier Dart isolate of that engine left behind
+  /// (after a hot restart), without calling back. Dart calls it once per isolate, before its first
+  /// request.
+  static void detach(core$_.int engine) {
+    final _$$classRef = _class.reference;
+    _detach(_$$classRef.pointer, _id_detach.pointer, engine).check();
+  }
 }
 
 final class $WhereaboutsBridge$Type$ extends jni$_.JType<WhereaboutsBridge> {

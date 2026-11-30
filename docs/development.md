@@ -36,7 +36,7 @@ fvm flutter pub get
 - Native code: Swift on iOS (Swift Package Manager), Java on Android
   (JNIgen reads the Java sources).
 - Minimums: Flutter 3.50, Dart 3.14, iOS 15.0, Android minSdk 24
-  (compileSdk 36, Android Gradle Plugin 9).
+  (compileSdk 36).
 - Packages declare no runtime permissions and no foreground service in
   their Android manifests: the app declares what it uses.
 - iOS code uses only the "when in use" location APIs; the "always"

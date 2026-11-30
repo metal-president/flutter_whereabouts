@@ -113,6 +113,20 @@ void main() {
         );
       });
 
+      test('ignores a cached position dated in the future', () async {
+        final fresh = _position(latitude: 2);
+        fake
+          ..lastKnownPosition = _position(
+            latitude: 1,
+            timestamp: DateTime.now().add(const Duration(hours: 1)),
+          )
+          ..setCurrent(fresh);
+        expect(
+          await Whereabouts.current(maxAge: const Duration(minutes: 1)),
+          fresh,
+        );
+      });
+
       test('times out with the full timeout when the cache is slow', () async {
         fake
           ..lastKnownPosition = null

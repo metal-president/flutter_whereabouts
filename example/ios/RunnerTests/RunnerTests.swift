@@ -2,22 +2,33 @@ import CoreLocation
 import Foundation
 import XCTest
 
-/// The C callback of `WhereaboutsBridge` (see WhereaboutsBridge.swift).
-private typealias Callback = @convention(c) (
-  Int, Double, Double, Double, Double, Double, Double, Double, Double, Double, Double, Double,
-  Double, Double, Double
-) -> Void
+/// The `Dart_PostCObject` signature that `WhereaboutsBridge` posts results
+/// with (see WhereaboutsBridge.swift).
+private typealias Post = @convention(c) (Int64, UnsafeMutableRawPointer?) -> Int8
 
-/// What the callback received. A C callback cannot capture context, so it
-/// writes here.
+/// What was posted: the result codes, and whether every message was a
+/// `Dart_CObject` holding 15 Float64 values. A C function cannot capture
+/// context, so it writes here.
 private let lock = NSLock()
 private var received: [Int] = []
+private var wellFormed = true
 
-private let recordResult: Callback = { code, _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
+private let recordResult: Post = { _, object in
+  guard let object else { return 0 }
+  let type = object.load(as: Int32.self)
+  let dataType = object.load(fromByteOffset: 8, as: Int32.self)
+  let length = object.load(fromByteOffset: 16, as: Int.self)
+  let values = object.load(fromByteOffset: 24, as: UnsafeRawPointer?.self)
   lock.lock()
-  received.append(code)
+  // Dart_CObject_kTypedData (7) of Dart_TypedData_kFloat64 (11).
+  if type != 7 || dataType != 11 || length != 15 || values == nil { wellFormed = false }
+  if let values { received.append(Int(values.load(as: Double.self))) }
   lock.unlock()
+  return 1
 }
+
+/// Any port number: the posts are recorded, not delivered.
+private let port: Int64 = 1
 
 /// Calls the plugin's bridge through the Objective-C runtime, so the test
 /// target needs no build dependency on the plugin.
@@ -28,6 +39,13 @@ final class WhereaboutsBridgeTests: XCTestCase {
     bridge = try XCTUnwrap(NSClassFromString("WhereaboutsBridge"))
     lock.lock()
     received = []
+    wellFormed = true
+    lock.unlock()
+  }
+
+  override func tearDown() {
+    lock.lock()
+    XCTAssertTrue(wellFormed, "every result is 15 Float64 values")
     lock.unlock()
   }
 
@@ -41,11 +59,11 @@ final class WhereaboutsBridgeTests: XCTestCase {
     return received
   }
 
-  func testLastKnownCallsBackExactlyOnce() throws {
-    let selector = NSSelectorFromString("lastKnown:")
-    typealias Method = @convention(c) (AnyClass, Selector, Callback) -> Void
+  func testLastKnownReportsExactlyOnce() throws {
+    let selector = NSSelectorFromString("lastKnown:post:")
+    typealias Method = @convention(c) (AnyClass, Selector, Int64, Post) -> Void
     let imp = try XCTUnwrap(class_getMethodImplementation(object_getClass(bridge), selector))
-    unsafeBitCast(imp, to: Method.self)(bridge, selector, recordResult)
+    unsafeBitCast(imp, to: Method.self)(bridge, selector, port, recordResult)
 
     let result = codes(after: 3)
     XCTAssertEqual(result.count, 1)
@@ -54,10 +72,11 @@ final class WhereaboutsBridgeTests: XCTestCase {
   }
 
   private func current(timeoutMillis: Int, engine: Int) throws {
-    let selector = NSSelectorFromString("current:timeoutMillis:engine:done:")
-    typealias Method = @convention(c) (AnyClass, Selector, Int, Int, Int, Callback) -> Void
+    let selector = NSSelectorFromString("current:timeoutMillis:engine:port:post:")
+    typealias Method = @convention(c) (AnyClass, Selector, Int, Int, Int, Int64, Post) -> Void
     let imp = try XCTUnwrap(class_getMethodImplementation(object_getClass(bridge), selector))
-    unsafeBitCast(imp, to: Method.self)(bridge, selector, 4, timeoutMillis, engine, recordResult)
+    unsafeBitCast(imp, to: Method.self)(
+      bridge, selector, 4, timeoutMillis, engine, port, recordResult)
   }
 
   func testThePermissionCheckFollowsTheLiveAuthorization() throws {
@@ -68,11 +87,11 @@ final class WhereaboutsBridgeTests: XCTestCase {
     case .notDetermined, .denied, .restricted: authorized = false
     default: authorized = true
     }
-    let selector = NSSelectorFromString("lastKnown:")
-    typealias Method = @convention(c) (AnyClass, Selector, Callback) -> Void
+    let selector = NSSelectorFromString("lastKnown:post:")
+    typealias Method = @convention(c) (AnyClass, Selector, Int64, Post) -> Void
     let imp = try XCTUnwrap(class_getMethodImplementation(object_getClass(bridge), selector))
     for _ in 0..<3 {
-      unsafeBitCast(imp, to: Method.self)(bridge, selector, recordResult)
+      unsafeBitCast(imp, to: Method.self)(bridge, selector, port, recordResult)
     }
     let result = codes(after: 2)
     XCTAssertEqual(result.count, 3)
@@ -82,7 +101,7 @@ final class WhereaboutsBridgeTests: XCTestCase {
     }
   }
 
-  func testCurrentCallsBackExactlyOnceWithinItsTimeout() throws {
+  func testCurrentReportsExactlyOnceWithinItsTimeout() throws {
     try current(timeoutMillis: 1000, engine: 1)
 
     // The native timer ends the request after 1 second at the latest.

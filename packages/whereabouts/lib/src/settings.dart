@@ -26,11 +26,13 @@ final class WatchSettings {
   /// - **iOS** (`CLLocationManager.distanceFilter`): an update is sent once
   ///   the device has moved this far from the last update. There is no time
   ///   interval on iOS, so [interval] is ignored there.
-  /// - **Android** (`LocationRequest` `minUpdateDistanceMeters`): an update
-  ///   is sent at most every [interval], and only if the device has moved
-  ///   this far since the last update. The device keeps computing positions
-  ///   at [interval] even when it does not move, so a distance filter alone
-  ///   saves little power; raise [interval] to save power.
+  /// - **Android** (`LocationRequest` `minUpdateDistanceMeters`): updates
+  ///   come about every [interval] (faster when other apps ask for
+  ///   positions, down to [AndroidWatchSettings.minUpdateInterval]), and
+  ///   only if the device has moved this far since the last update. The
+  ///   device keeps computing positions at [interval] even when it does not
+  ///   move, so a distance filter alone saves little power; raise [interval]
+  ///   to save power.
   final double distanceFilter;
 
   /// How often to update on Android (`LocationRequest` interval). Updates
@@ -105,12 +107,14 @@ final class AndroidWatchSettings {
 
   /// The fastest rate at which the app accepts updates, when other apps
   /// cause more frequent positions (`setMinUpdateIntervalMillis`). Null
-  /// uses the platform default.
+  /// uses the platform default (half the interval with Google Play
+  /// services).
   final Duration? minUpdateInterval;
 
   /// How long updates may be held back and delivered together, to save
   /// power (`setMaxUpdateDelayMillis`). [Duration.zero] delivers each update
-  /// right away.
+  /// right away. Updates are batched only when this is at least twice the
+  /// interval, and even then the system may deliver them one by one.
   final Duration maxUpdateDelay;
 
   /// Throws an [ArgumentError] if a value is out of range.
@@ -152,10 +156,12 @@ enum IosActivityType {
   /// Driving with turn-by-turn navigation (`.automotiveNavigation`).
   automotiveNavigation,
 
-  /// Walking, running or cycling (`.fitness`).
+  /// Workouts such as running, walking or cycling (`.fitness`). iOS turns
+  /// off indoor positioning for it.
   fitness,
 
-  /// Other navigation, such as boats, trains or planes (`.otherNavigation`).
+  /// Navigation that does not follow roads, such as boats, trains or
+  /// off-road vehicles (`.otherNavigation`).
   otherNavigation,
 
   /// Flying (`.airborne`).

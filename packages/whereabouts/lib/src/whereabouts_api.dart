@@ -16,9 +16,9 @@ import 'settings.dart';
 abstract final class Whereabouts {
   /// The default `timeout` of [current]: 15 seconds.
   ///
-  /// On iOS a single position (`requestLocation`) can take up to about 10
-  /// seconds while the device works towards the requested accuracy; the
-  /// default leaves room for that.
+  /// On iOS a single position (`requestLocation`) can take several seconds
+  /// while the device works towards the requested accuracy; the default
+  /// leaves room for that.
   static const defaultCurrentTimeout = Duration(seconds: 15);
 
   /// The default `promptTimeout` of [current]: 60 seconds.
@@ -30,7 +30,10 @@ abstract final class Whereabouts {
   /// Determines the current position.
   ///
   /// With [maxAge], a cached position no older than [maxAge] is returned
-  /// right away when there is one (whatever its accuracy).
+  /// right away when there is one (whatever its accuracy). A cached position
+  /// dated more than a minute in the future (a wrong clock) is not used. On
+  /// the web, the browser uses only a cached position determined with the
+  /// same accuracy setting.
   ///
   /// Throws [LocationTimeoutException] if no position comes within
   /// [timeout], which includes the time spent on the cached position. On
@@ -68,10 +71,7 @@ abstract final class Whereabouts {
           platform.lastKnown(),
           timeout < lastKnownTimeout ? timeout : lastKnownTimeout,
         );
-        if (cached != null &&
-            DateTime.now().toUtc().difference(cached.timestamp) <= maxAge) {
-          return cached;
-        }
+        if (cached != null && _isRecent(cached, maxAge)) return cached;
       } on WhereaboutsException {
         // No cached position (in time, or at all on the web): ask for a
         // fresh one with what is left. Its error is the one reported.
@@ -91,6 +91,17 @@ abstract final class Whereabouts {
         ? position
         : _limit(position, remaining, reported: timeout);
   }
+
+  /// Whether [position] is no older than [maxAge] and not dated later than
+  /// [_clockSkew] in the future.
+  static bool _isRecent(Position position, Duration maxAge) {
+    final age = DateTime.now().toUtc().difference(position.timestamp);
+    return age <= maxAge && age >= -_clockSkew;
+  }
+
+  /// How far in the future a cached position may be dated, for small
+  /// differences between the clock of the device and of the location source.
+  static const _clockSkew = Duration(minutes: 1);
 
   /// The last position the device knows, without determining a new one, or
   /// null when there is none. It may be old; check
