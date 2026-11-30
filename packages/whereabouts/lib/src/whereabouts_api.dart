@@ -21,6 +21,9 @@ abstract final class Whereabouts {
   /// default leaves room for that.
   static const defaultCurrentTimeout = Duration(seconds: 15);
 
+  /// The default `promptTimeout` of [current]: 60 seconds.
+  static const defaultPromptTimeout = Duration(seconds: 60);
+
   /// How long [lastKnown] waits for the device: 5 seconds.
   static const lastKnownTimeout = Duration(seconds: 5);
 
@@ -30,14 +33,29 @@ abstract final class Whereabouts {
   /// right away when there is one (whatever its accuracy).
   ///
   /// Throws [LocationTimeoutException] if no position comes within
-  /// [timeout], which includes the time spent on the cached position.
+  /// [timeout], which includes the time spent on the cached position. On
+  /// the web, [timeout] starts once the user has answered the browser's
+  /// permission prompt, which the user has [promptTimeout] to answer
+  /// (otherwise [LocationTimeoutException] too). iOS and Android ignore
+  /// [promptTimeout]: whereabouts shows no permission prompt there.
+  ///
+  /// Throws an [ArgumentError] if [timeout] or [promptTimeout] is not
+  /// positive, or [maxAge] is negative.
   static Future<Position> current({
     Accuracy accuracy = Accuracy.high,
     Duration timeout = defaultCurrentTimeout,
     Duration? maxAge,
+    Duration promptTimeout = defaultPromptTimeout,
   }) async {
     if (timeout <= Duration.zero) {
       throw ArgumentError.value(timeout, 'timeout', 'must be positive');
+    }
+    if (promptTimeout <= Duration.zero) {
+      throw ArgumentError.value(
+        promptTimeout,
+        'promptTimeout',
+        'must be positive',
+      );
     }
     if (maxAge != null && maxAge < Duration.zero) {
       throw ArgumentError.value(maxAge, 'maxAge', 'must be >= 0');
@@ -54,17 +72,24 @@ abstract final class Whereabouts {
             DateTime.now().toUtc().difference(cached.timestamp) <= maxAge) {
           return cached;
         }
-      } on LocationTimeoutException {
-        // No cached position in time; ask for a fresh one with what is left.
+      } on WhereaboutsException {
+        // No cached position (in time, or at all on the web): ask for a
+        // fresh one with what is left. Its error is the one reported.
       }
     }
     final remaining = timeout - clock.elapsed;
     if (remaining <= Duration.zero) throw LocationTimeoutException(timeout);
-    return _limit(
-      platform.current(accuracy: accuracy, timeout: remaining),
-      remaining,
-      reported: timeout,
+    final position = platform.current(
+      accuracy: accuracy,
+      timeout: remaining,
+      maxAge: maxAge,
+      promptTimeout: promptTimeout,
     );
+    // A platform that bounds the timeout itself is not cut short, for
+    // example while the browser's permission prompt is open.
+    return platform.handlesTimeout
+        ? position
+        : _limit(position, remaining, reported: timeout);
   }
 
   /// The last position the device knows, without determining a new one, or
@@ -84,15 +109,6 @@ abstract final class Whereabouts {
     settings.validate();
     return LocationWatch._(settings);
   }
-
-  /// Asks the user to turn location services on, and returns whether they
-  /// are on afterwards.
-  ///
-  /// Android only: shows the Google Play services dialog, or opens the
-  /// location settings without Play services. iOS cannot ask; it returns
-  /// false there.
-  static Future<bool> requestServiceEnable() =>
-      WhereaboutsRegistry.platform.requestServiceEnable();
 
   /// The distance between [a] and [b] in meters, along the shortest path on
   /// the WGS 84 ellipsoid (Vincenty's formulae, accurate to about 1 mm).
