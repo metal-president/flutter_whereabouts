@@ -1,3 +1,9 @@
+## 0.1.1
+
+- The package description on pub.dev no longer says it is in development.
+- A short usage example for the Example tab on pub.dev.
+- `FakeWhereabouts` has a documented constructor.
+
 ## 0.1.0
 
 - First release.

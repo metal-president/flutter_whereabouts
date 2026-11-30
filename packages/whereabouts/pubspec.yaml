@@ -1,7 +1,7 @@
 name: whereabouts
 description: >-
-  Location for Flutter apps on iOS, Android and the web. Built on FFI and JNI, no platform channels. In development.
-version: 0.1.0
+  Location for Flutter apps on iOS, Android and the web. Built on FFI and JNI, no platform channels.
+version: 0.1.1
 homepage: https://github.com/metal-president/flutter_whereabouts
 repository: https://github.com/metal-president/flutter_whereabouts/tree/main/packages/whereabouts
 issue_tracker: https://github.com/metal-president/flutter_whereabouts/issues
