@@ -171,6 +171,10 @@ settings (`activeWatches`), and records every call (`calls`, `callCount`).
 - On devices without Google Play services (not installed or not genuine),
   the platform `LocationManager` is used instead. While Play services is
   updating, disabled or outdated, calls throw `UnavailableException`.
+- With only approximate location allowed, a new position can take a long
+  time to come, with or without Google Play services: `current` may end
+  with `LocationTimeoutException`. Pass `maxAge` to accept a recent
+  position, or use `lastKnown`.
 
 ### Web
 
