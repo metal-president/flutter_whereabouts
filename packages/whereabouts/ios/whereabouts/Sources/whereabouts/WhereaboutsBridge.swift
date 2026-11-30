@@ -206,7 +206,10 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
   private func precondition() -> ResultCode? {
     guard Bundle.main.object(forInfoDictionaryKey: "NSLocationWhenInUseUsageDescription") != nil
     else { return .missingUsageDescription }
-    _ = ensureState()
+    // Read afresh on every call (on LocationThread, never the main thread):
+    // right after the user grants permission, the delegate may not have
+    // reported the change yet.
+    refresh(ensureState())
     if !servicesEnabled { return .serviceDisabled }
     if !authorized { return .permissionMissing }
     return nil

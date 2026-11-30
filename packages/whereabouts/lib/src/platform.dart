@@ -30,15 +30,19 @@ abstract class WhereaboutsPlatform {
 
   /// Whether [current] bounds `timeout` itself, so `Whereabouts.current`
   /// adds no timer of its own. The web does: the browser's timeout starts
-  /// only once the user has answered the permission prompt.
+  /// only once the user has answered the permission prompt, and the user has
+  /// a limited time to answer it.
   bool get handlesTimeout => false;
 
   /// Determines a fresh position. A platform that can may return a cached
-  /// one no older than [maxAge].
+  /// one no older than [maxAge]. [promptTimeout] is how long the user has to
+  /// answer a permission prompt that the platform shows for the request
+  /// (the web); platforms that show none ignore it.
   Future<Position> current({
     required Accuracy accuracy,
     required Duration timeout,
     Duration? maxAge,
+    Duration promptTimeout = const Duration(seconds: 60),
   });
 
   /// The last position the device knows, or null.
@@ -70,6 +74,7 @@ final class UnavailablePlatform extends WhereaboutsPlatform {
     required Accuracy accuracy,
     required Duration timeout,
     Duration? maxAge,
+    Duration promptTimeout = const Duration(seconds: 60),
   }) => Future.error(_error);
 
   @override

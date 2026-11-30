@@ -137,7 +137,8 @@ void main() {
 ```
 
 `FakeWhereabouts` also sets the last known position (`lastKnownPosition`),
-a handler for `current` (`onCurrent`, for example to test a timeout), ends
+a handler for `current` (`onCurrent`, for example to test a timeout),
+records the options of each `current` call (`currentRequests`), ends
 watches with an error (`emitError`), shows the running watches and their
 settings (`activeWatches`), and records every call (`calls`, `callCount`).
 
@@ -163,7 +164,10 @@ settings (`activeWatches`), and records every call (`calls`, `callCount`).
 - Some browsers, such as Safari, may show the permission prompt only when
   the request starts from a user action like a tap.
 - The `timeout` of `current` starts once the user has answered the
-  permission prompt, so a slow answer does not end the request.
+  permission prompt, so a slow answer does not end the request. The user
+  has `promptTimeout` (60 seconds by default) to answer; after that,
+  `current` throws `LocationTimeoutException`. iOS and Android ignore
+  `promptTimeout`, since whereabouts shows no permission prompt there.
 - There is no last known position: `lastKnown` throws
   `UnavailableException`. Use `current` with `maxAge` instead.
 

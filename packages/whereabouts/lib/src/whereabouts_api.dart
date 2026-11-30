@@ -21,6 +21,9 @@ abstract final class Whereabouts {
   /// default leaves room for that.
   static const defaultCurrentTimeout = Duration(seconds: 15);
 
+  /// The default `promptTimeout` of [current]: 60 seconds.
+  static const defaultPromptTimeout = Duration(seconds: 60);
+
   /// How long [lastKnown] waits for the device: 5 seconds.
   static const lastKnownTimeout = Duration(seconds: 5);
 
@@ -32,14 +35,27 @@ abstract final class Whereabouts {
   /// Throws [LocationTimeoutException] if no position comes within
   /// [timeout], which includes the time spent on the cached position. On
   /// the web, [timeout] starts once the user has answered the browser's
-  /// permission prompt.
+  /// permission prompt, which the user has [promptTimeout] to answer
+  /// (otherwise [LocationTimeoutException] too). iOS and Android ignore
+  /// [promptTimeout]: whereabouts shows no permission prompt there.
+  ///
+  /// Throws an [ArgumentError] if [timeout] or [promptTimeout] is not
+  /// positive, or [maxAge] is negative.
   static Future<Position> current({
     Accuracy accuracy = Accuracy.high,
     Duration timeout = defaultCurrentTimeout,
     Duration? maxAge,
+    Duration promptTimeout = defaultPromptTimeout,
   }) async {
     if (timeout <= Duration.zero) {
       throw ArgumentError.value(timeout, 'timeout', 'must be positive');
+    }
+    if (promptTimeout <= Duration.zero) {
+      throw ArgumentError.value(
+        promptTimeout,
+        'promptTimeout',
+        'must be positive',
+      );
     }
     if (maxAge != null && maxAge < Duration.zero) {
       throw ArgumentError.value(maxAge, 'maxAge', 'must be >= 0');
@@ -67,6 +83,7 @@ abstract final class Whereabouts {
       accuracy: accuracy,
       timeout: remaining,
       maxAge: maxAge,
+      promptTimeout: promptTimeout,
     );
     // A platform that bounds the timeout itself is not cut short, for
     // example while the browser's permission prompt is open.

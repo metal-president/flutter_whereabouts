@@ -164,6 +164,42 @@ void main() {
         },
       );
 
+      test('passes every option to the platform', () async {
+        fake
+          ..lastKnownPosition = null
+          ..setCurrent(_position());
+        await Whereabouts.current(
+          accuracy: Accuracy.low,
+          maxAge: const Duration(seconds: 30),
+          promptTimeout: const Duration(seconds: 90),
+        );
+        final request = fake.currentRequests.single;
+        expect(request.accuracy, Accuracy.low);
+        expect(request.maxAge, const Duration(seconds: 30));
+        expect(request.promptTimeout, const Duration(seconds: 90));
+        expect(request.timeout <= Whereabouts.defaultCurrentTimeout, isTrue);
+        fake.clearCalls();
+        expect(fake.currentRequests, isEmpty);
+      });
+
+      test('promptTimeout is 60 seconds by default', () async {
+        fake.setCurrent(_position());
+        await Whereabouts.current();
+        expect(
+          fake.currentRequests.single.promptTimeout,
+          const Duration(seconds: 60),
+        );
+        expect(Whereabouts.defaultPromptTimeout, const Duration(seconds: 60));
+      });
+
+      test('rejects a non-positive promptTimeout', () {
+        expect(
+          () => Whereabouts.current(promptTimeout: Duration.zero),
+          throwsArgumentError,
+        );
+        expect(fake.calls, isEmpty);
+      });
+
       test('rejects a non-positive timeout', () {
         expect(
           () => Whereabouts.current(timeout: Duration.zero),

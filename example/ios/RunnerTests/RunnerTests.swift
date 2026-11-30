@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import XCTest
 
@@ -57,6 +58,28 @@ final class WhereaboutsBridgeTests: XCTestCase {
     typealias Method = @convention(c) (AnyClass, Selector, Int, Int, Int, Callback) -> Void
     let imp = try XCTUnwrap(class_getMethodImplementation(object_getClass(bridge), selector))
     unsafeBitCast(imp, to: Method.self)(bridge, selector, 4, timeoutMillis, engine, recordResult)
+  }
+
+  func testThePermissionCheckFollowsTheLiveAuthorization() throws {
+    // The bridge reads the authorization on every call; its answer matches
+    // the live state, call after call.
+    let authorized: Bool
+    switch CLLocationManager().authorizationStatus {
+    case .notDetermined, .denied, .restricted: authorized = false
+    default: authorized = true
+    }
+    let selector = NSSelectorFromString("lastKnown:")
+    typealias Method = @convention(c) (AnyClass, Selector, Callback) -> Void
+    let imp = try XCTUnwrap(class_getMethodImplementation(object_getClass(bridge), selector))
+    for _ in 0..<3 {
+      unsafeBitCast(imp, to: Method.self)(bridge, selector, recordResult)
+    }
+    let result = codes(after: 2)
+    XCTAssertEqual(result.count, 3)
+    for code in result {
+      // 1 is "no permission"; 0 a position, 6 none known.
+      XCTAssertEqual(code == 1, !authorized, "codes \(result), authorized \(authorized)")
+    }
   }
 
   func testCurrentCallsBackExactlyOnceWithinItsTimeout() throws {

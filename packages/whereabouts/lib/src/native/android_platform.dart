@@ -24,6 +24,7 @@ final class AndroidWhereaboutsPlatform extends WhereaboutsPlatform {
     required Accuracy accuracy,
     required Duration timeout,
     Duration? maxAge,
+    Duration promptTimeout = const Duration(seconds: 60),
   }) async {
     final result = await _call(
       (listener) => android.WhereaboutsBridge.current(

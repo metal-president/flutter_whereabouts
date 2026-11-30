@@ -39,6 +39,7 @@ final class IosWhereaboutsPlatform extends WhereaboutsPlatform {
     required Accuracy accuracy,
     required Duration timeout,
     Duration? maxAge,
+    Duration promptTimeout = const Duration(seconds: 60),
   }) async {
     // maxAge is applied by Whereabouts.current through lastKnown.
     final result = await _call(

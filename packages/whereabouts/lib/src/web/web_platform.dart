@@ -10,6 +10,7 @@ import '../exceptions.dart';
 import '../platform.dart';
 import '../position.dart';
 import '../settings.dart';
+import 'prompt_timeout.dart';
 
 /// The platform for the web.
 WhereaboutsPlatform createPlatform() => const WebWhereaboutsPlatform();
@@ -18,10 +19,6 @@ WhereaboutsPlatform createPlatform() => const WebWhereaboutsPlatform();
 final class WebWhereaboutsPlatform extends WhereaboutsPlatform {
   /// Creates the platform.
   const WebWhereaboutsPlatform();
-
-  /// How long after the browser's own timeout the backstop timer ends a
-  /// request the browser never answers.
-  static const _grace = Duration(seconds: 2);
 
   /// The browser's timeout starts once the user has answered the permission
   /// prompt, so this platform bounds the timeout itself.
@@ -33,6 +30,7 @@ final class WebWhereaboutsPlatform extends WhereaboutsPlatform {
     required Accuracy accuracy,
     required Duration timeout,
     Duration? maxAge,
+    Duration promptTimeout = const Duration(seconds: 60),
   }) {
     // Browsers expose geolocation only to secure contexts (HTTPS or
     // localhost).
@@ -46,25 +44,22 @@ final class WebWhereaboutsPlatform extends WhereaboutsPlatform {
       );
     }
     final result = Completer<Position>();
-    Timer? backstop;
+    late final PromptTimeout limits;
     void finish(void Function() complete) {
       if (result.isCompleted) return;
-      backstop?.cancel();
+      limits.cancel();
       complete();
     }
 
-    // The backstop ends a request the browser never answers; it starts once
-    // the permission is decided, like the browser's own timeout.
-    void arm() {
-      backstop ??= Timer(
-        timeout + _grace,
-        () => finish(
-          () => result.completeError(LocationTimeoutException(timeout)),
-        ),
-      );
-    }
-
-    unawaited(_armWhenDecided(arm, () => result.isCompleted));
+    // The user has a limited time to answer the permission prompt; the
+    // timeout starts once they have, like the browser's own.
+    limits = PromptTimeout(
+      timeout: timeout,
+      promptLimit: promptTimeout,
+      onTimeout: (limit) =>
+          finish(() => result.completeError(LocationTimeoutException(limit))),
+    );
+    unawaited(_followPermission(limits, () => result.isCompleted));
     web.window.navigator.geolocation.getCurrentPosition(
       ((web.GeolocationPosition p) {
         finish(() => result.complete(positionFromWeb(p)));
@@ -102,27 +97,32 @@ final class WebWhereaboutsPlatform extends WhereaboutsPlatform {
   );
 }
 
-/// Calls [arm] once the geolocation permission is no longer being asked:
-/// at once if it is already decided (or the Permissions API is missing), or
-/// when the user answers the prompt.
-Future<void> _armWhenDecided(void Function() arm, bool Function() done) async {
+/// Tells [limits] whether the geolocation permission prompt is open. The
+/// prompt limit runs from the start, so the request ends even if the
+/// Permissions API never answers; once the permission is known to be decided
+/// (or the API is missing), the timeout takes over.
+Future<void> _followPermission(
+  PromptTimeout limits,
+  bool Function() done,
+) async {
+  limits.promptOpen();
   final web.PermissionStatus status;
   try {
     status = await web.window.navigator.permissions
         .query({'name': 'geolocation'}.jsify()! as JSObject)
         .toDart;
   } catch (_) {
-    arm();
+    limits.decided();
     return;
   }
   if (status.state != 'prompt') {
-    arm();
+    limits.decided();
     return;
   }
   status.onchange = ((web.Event _) {
     if (done() || status.state != 'prompt') {
       status.onchange = null;
-      if (!done()) arm();
+      if (!done()) limits.decided();
     }
   }).toJS;
 }

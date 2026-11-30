@@ -47,6 +47,48 @@ final class WhereaboutsCall {
       'WhereaboutsCall($method${argument == null ? '' : ', $argument'})';
 }
 
+/// The options of one `Whereabouts.current` call, recorded by
+/// [FakeWhereabouts.currentRequests].
+@immutable
+final class CurrentRequest {
+  /// Creates a record.
+  const CurrentRequest({
+    required this.accuracy,
+    required this.timeout,
+    required this.maxAge,
+    required this.promptTimeout,
+  });
+
+  /// The accuracy asked for.
+  final Accuracy accuracy;
+
+  /// The time left for the platform (the timeout minus the time spent on a
+  /// cached position).
+  final Duration timeout;
+
+  /// The maximum age of a cached position, or null.
+  final Duration? maxAge;
+
+  /// How long a permission prompt may stay open (used on the web only).
+  final Duration promptTimeout;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CurrentRequest &&
+      other.accuracy == accuracy &&
+      other.timeout == timeout &&
+      other.maxAge == maxAge &&
+      other.promptTimeout == promptTimeout;
+
+  @override
+  int get hashCode => Object.hash(accuracy, timeout, maxAge, promptTimeout);
+
+  @override
+  String toString() =>
+      'CurrentRequest(${accuracy.name}, timeout: $timeout, maxAge: $maxAge, '
+      'promptTimeout: $promptTimeout)';
+}
+
 /// A fake platform for app tests. Set what the code under test needs;
 /// calling `Whereabouts.current` before [setCurrent], [setCurrentError] or
 /// [onCurrent] throws a [StateError], so tests never reach the OS.
@@ -67,6 +109,7 @@ class FakeWhereabouts extends WhereaboutsPlatform {
   Future<Position> Function(Accuracy accuracy, Duration timeout)? _current;
   final _watches = <_FakeWatch>[];
   final _calls = <WhereaboutsCall>[];
+  final _currentRequests = <CurrentRequest>[];
 
   /// What `Whereabouts.lastKnown` returns. Null by default.
   Position? lastKnownPosition;
@@ -76,6 +119,10 @@ class FakeWhereabouts extends WhereaboutsPlatform {
 
   /// Every call, in order.
   List<WhereaboutsCall> get calls => List.unmodifiable(_calls);
+
+  /// The options of every `current` call, in order.
+  List<CurrentRequest> get currentRequests =>
+      List.unmodifiable(_currentRequests);
 
   /// The settings of each running watch, oldest first.
   List<WatchSettings> get activeWatches => [
@@ -118,16 +165,28 @@ class FakeWhereabouts extends WhereaboutsPlatform {
   int callCount(String method) =>
       _calls.where((c) => c.method == method).length;
 
-  /// Forgets the recorded calls.
-  void clearCalls() => _calls.clear();
+  /// Forgets the recorded calls and [currentRequests].
+  void clearCalls() {
+    _calls.clear();
+    _currentRequests.clear();
+  }
 
   @override
   Future<Position> current({
     required Accuracy accuracy,
     required Duration timeout,
     Duration? maxAge,
+    Duration promptTimeout = const Duration(seconds: 60),
   }) {
     _calls.add(WhereaboutsCall('current', accuracy));
+    _currentRequests.add(
+      CurrentRequest(
+        accuracy: accuracy,
+        timeout: timeout,
+        maxAge: maxAge,
+        promptTimeout: promptTimeout,
+      ),
+    );
     final handler = _current;
     if (handler == null) {
       throw StateError(
