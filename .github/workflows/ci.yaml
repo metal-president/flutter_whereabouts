@@ -256,11 +256,16 @@ jobs:
         with:
           flutter-version-file: .fvmrc
           cache: true
+      # Swift Package Manager is on by default: turn it off explicitly.
       - name: Switch example to CocoaPods
-        run: sed -i '' '/enable-swift-package-manager/d; /^  config:$/d' pubspec.yaml
+        run: |
+          sed -i '' 's/enable-swift-package-manager: true/enable-swift-package-manager: false/' pubspec.yaml
         working-directory: example
       - run: xcodebuild -version
       - run: flutter build ios --simulator --debug
+        working-directory: example
+      - name: Check that CocoaPods built the plugin
+        run: grep -q 'whereabouts' ios/Podfile.lock
         working-directory: example
 
   # Xcode 27 is a preview image on GitHub; not a required check.
@@ -281,10 +286,16 @@ jobs:
         with:
           flutter-version-file: .fvmrc
           cache: true
+      # Swift Package Manager is on by default: turn it off explicitly.
       - name: Switch example to CocoaPods
         if: matrix.dependency-manager == 'cocoapods'
-        run: sed -i '' '/enable-swift-package-manager/d; /^  config:$/d' pubspec.yaml
+        run: |
+          sed -i '' 's/enable-swift-package-manager: true/enable-swift-package-manager: false/' pubspec.yaml
         working-directory: example
       - run: xcodebuild -version
       - run: flutter build ios --simulator --debug
+        working-directory: example
+      - name: Check that CocoaPods built the plugin
+        if: matrix.dependency-manager == 'cocoapods'
+        run: grep -q 'whereabouts' ios/Podfile.lock
         working-directory: example
