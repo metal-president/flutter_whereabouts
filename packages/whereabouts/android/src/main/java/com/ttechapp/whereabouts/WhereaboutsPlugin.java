@@ -16,6 +16,7 @@ public final class WhereaboutsPlugin implements FlutterPlugin {
 
   @Override
   public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
-    WhereaboutsBridge.onEngineGone();
+    // Only this engine's requests end; other engines' go on.
+    WhereaboutsBridge.onEngineGone(binding.getEngineId());
   }
 }

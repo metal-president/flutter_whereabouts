@@ -7,6 +7,7 @@ import '../exceptions.dart';
 import '../platform.dart';
 import '../position.dart';
 import '../settings.dart';
+import 'engine.dart';
 import 'ios_bindings.g.dart' as ios;
 import 'native_result.dart';
 
@@ -44,6 +45,7 @@ final class IosWhereaboutsPlatform extends WhereaboutsPlatform {
       (done) => ios.WhereaboutsBridge.current(
         accuracy.index,
         timeoutMillis: timeout.inMilliseconds,
+        engine: currentEngineId(),
         done: done,
       ),
     );

@@ -70,12 +70,18 @@ public final class WhereaboutsBridge {
    * @param timeoutMillis when to give up with code 3.
    * @param maxAgeMillis how old a position the system may return instead of a
    *     new one; 0 for a new one.
+   * @param engine the engine of the calling isolate ({@code
+   *     PlatformDispatcher.engineId}), or -1.
    */
   public static void current(
-      int accuracy, long timeoutMillis, long maxAgeMillis, @NonNull ResultListener listener) {
+      int accuracy,
+      long timeoutMillis,
+      long maxAgeMillis,
+      long engine,
+      @NonNull ResultListener listener) {
     MAIN.post(
         () -> {
-          Request request = start(listener);
+          Request request = start(engine, listener);
           if (request == null) return;
           Context c = context;
           if (!serviceEnabled(c)) {
@@ -87,19 +93,23 @@ public final class WhereaboutsBridge {
         });
   }
 
-  /** The last position the device knows. */
-  public static void lastKnown(@NonNull ResultListener listener) {
+  /**
+   * The last position the device knows.
+   *
+   * @param engine the engine of the calling isolate, or -1.
+   */
+  public static void lastKnown(long engine, @NonNull ResultListener listener) {
     MAIN.post(
         () -> {
-          Request request = start(listener);
+          Request request = start(engine, listener);
           if (request != null) LocationBackend.lastKnown(context, request);
         });
   }
 
   /** Checks the permission and creates the request; null if it already ended. */
   @Nullable
-  private static Request start(@NonNull ResultListener listener) {
-    Request request = new Request(listener);
+  static Request start(long engine, @NonNull ResultListener listener) {
+    Request request = new Request(engine, listener);
     Context c = context;
     if (c == null) {
       request.finish(ERROR, null, "The plugin is not attached to a Flutter engine.");
@@ -137,11 +147,15 @@ public final class WhereaboutsBridge {
 
   /** A pending {@link #current} or {@link #lastKnown}: ends once. */
   static final class Request {
+    /** The engine of the calling isolate, or -1. */
+    final long engine;
+
     private final ResultListener listener;
     private final List<Runnable> cleanups = new ArrayList<>();
     private boolean done;
 
-    Request(@NonNull ResultListener listener) {
+    Request(long engine, @NonNull ResultListener listener) {
+      this.engine = engine;
       this.listener = listener;
     }
 
@@ -175,10 +189,13 @@ public final class WhereaboutsBridge {
 
   // Called by WhereaboutsPlugin.
 
-  /** Ends every pending request: the Flutter engine went away. */
-  static void onEngineGone() {
+  /**
+   * Ends the pending requests of {@code engine}: it went away. The requests of
+   * other engines go on; requests of an unknown engine (-1) are kept.
+   */
+  static void onEngineGone(long engine) {
     for (Request r : new ArrayList<>(pending)) {
-      r.finish(ERROR, null, "The Flutter engine was detached.");
+      if (r.engine == engine) r.finish(ERROR, null, "The Flutter engine was detached.");
     }
   }
 }

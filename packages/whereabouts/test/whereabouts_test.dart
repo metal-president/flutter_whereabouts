@@ -4,6 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:whereabouts/testing.dart';
 import 'package:whereabouts/whereabouts.dart';
 
+/// Like the web platform: bounds the timeout of `current` itself.
+class _SelfTimedFake extends FakeWhereabouts {
+  @override
+  bool get handlesTimeout => true;
+}
+
 Position _position({DateTime? timestamp, double latitude = 35}) => Position(
   latitude: latitude,
   longitude: 139,
@@ -138,6 +144,25 @@ void main() {
           fresh,
         );
       });
+
+      test(
+        'a platform that bounds the timeout itself is not cut short',
+        () async {
+          final slow = _SelfTimedFake();
+          WhereaboutsTesting.install(slow);
+          final p = _position();
+          slow.onCurrent(
+            (_, _) =>
+                Future.delayed(const Duration(milliseconds: 120), () => p),
+          );
+          expect(
+            await Whereabouts.current(
+              timeout: const Duration(milliseconds: 40),
+            ),
+            p,
+          );
+        },
+      );
 
       test('rejects a non-positive timeout', () {
         expect(

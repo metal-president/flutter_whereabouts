@@ -288,7 +288,7 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
 
   static final _id_current = _class.staticMethodId(
     r'current',
-    r'(IJJLcom/ttechapp/whereabouts/WhereaboutsBridge$ResultListener;)V',
+    r'(IJJJLcom/ttechapp/whereabouts/WhereaboutsBridge$ResultListener;)V',
   );
 
   static final _current =
@@ -300,6 +300,7 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
                 jni$_.VarArgs<
                   (
                     jni$_.Int32,
+                    jni$_.Int64,
                     jni$_.Int64,
                     jni$_.Int64,
                     jni$_.Pointer<jni$_.Void>,
@@ -315,21 +316,25 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
               core$_.int,
               core$_.int,
               core$_.int,
+              core$_.int,
               jni$_.Pointer<jni$_.Void>,
             )
           >();
 
-  /// from: `static public void current(int accuracy, long timeoutMillis, long maxAgeMillis, com.ttechapp.whereabouts.WhereaboutsBridge$ResultListener listener)`
+  /// from: `static public void current(int accuracy, long timeoutMillis, long maxAgeMillis, long engine, com.ttechapp.whereabouts.WhereaboutsBridge$ResultListener listener)`
   ///
   /// Determines a fresh position.
   ///@param accuracy 0 lowest, 1 low, 2 balanced, 3 high, 4 best.
   ///@param timeoutMillis when to give up with code 3.
   ///@param maxAgeMillis how old a position the system may return instead of a
   ///     new one; 0 for a new one.
+  ///@param engine the engine of the calling isolate ({@code
+  ///     PlatformDispatcher.engineId}), or -1.
   static void current(
     core$_.int accuracy,
     core$_.int timeoutMillis,
     core$_.int maxAgeMillis,
+    core$_.int engine,
     WhereaboutsBridge$ResultListener listener,
   ) {
     final _$$classRef = _class.reference;
@@ -340,13 +345,14 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
       accuracy,
       timeoutMillis,
       maxAgeMillis,
+      engine,
       _$listener.pointer,
     ).check();
   }
 
   static final _id_lastKnown = _class.staticMethodId(
     r'lastKnown',
-    r'(Lcom/ttechapp/whereabouts/WhereaboutsBridge$ResultListener;)V',
+    r'(JLcom/ttechapp/whereabouts/WhereaboutsBridge$ResultListener;)V',
   );
 
   static final _lastKnown =
@@ -355,7 +361,7 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
               jni$_.JThrowablePtr Function(
                 jni$_.Pointer<jni$_.Void>,
                 jni$_.JMethodIDPtr,
-                jni$_.VarArgs<(jni$_.Pointer<jni$_.Void>,)>,
+                jni$_.VarArgs<(jni$_.Int64, jni$_.Pointer<jni$_.Void>)>,
               )
             >
           >('globalEnv_CallStaticVoidMethod')
@@ -363,19 +369,25 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
             jni$_.JThrowablePtr Function(
               jni$_.Pointer<jni$_.Void>,
               jni$_.JMethodIDPtr,
+              core$_.int,
               jni$_.Pointer<jni$_.Void>,
             )
           >();
 
-  /// from: `static public void lastKnown(com.ttechapp.whereabouts.WhereaboutsBridge$ResultListener listener)`
+  /// from: `static public void lastKnown(long engine, com.ttechapp.whereabouts.WhereaboutsBridge$ResultListener listener)`
   ///
   /// The last position the device knows.
-  static void lastKnown(WhereaboutsBridge$ResultListener listener) {
+  ///@param engine the engine of the calling isolate, or -1.
+  static void lastKnown(
+    core$_.int engine,
+    WhereaboutsBridge$ResultListener listener,
+  ) {
     final _$$classRef = _class.reference;
     final _$listener = listener.reference;
     _lastKnown(
       _$$classRef.pointer,
       _id_lastKnown.pointer,
+      engine,
       _$listener.pointer,
     ).check();
   }

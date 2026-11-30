@@ -19,6 +19,15 @@ final class WebWhereaboutsPlatform extends WhereaboutsPlatform {
   /// Creates the platform.
   const WebWhereaboutsPlatform();
 
+  /// How long after the browser's own timeout the backstop timer ends a
+  /// request the browser never answers.
+  static const _grace = Duration(seconds: 2);
+
+  /// The browser's timeout starts once the user has answered the permission
+  /// prompt, so this platform bounds the timeout itself.
+  @override
+  bool get handlesTimeout => true;
+
   @override
   Future<Position> current({
     required Accuracy accuracy,
@@ -37,14 +46,33 @@ final class WebWhereaboutsPlatform extends WhereaboutsPlatform {
       );
     }
     final result = Completer<Position>();
+    Timer? backstop;
+    void finish(void Function() complete) {
+      if (result.isCompleted) return;
+      backstop?.cancel();
+      complete();
+    }
+
+    // The backstop ends a request the browser never answers; it starts once
+    // the permission is decided, like the browser's own timeout.
+    void arm() {
+      backstop ??= Timer(
+        timeout + _grace,
+        () => finish(
+          () => result.completeError(LocationTimeoutException(timeout)),
+        ),
+      );
+    }
+
+    unawaited(_armWhenDecided(arm, () => result.isCompleted));
     web.window.navigator.geolocation.getCurrentPosition(
       ((web.GeolocationPosition p) {
-        if (!result.isCompleted) result.complete(positionFromWeb(p));
+        finish(() => result.complete(positionFromWeb(p)));
       }).toJS,
       ((web.GeolocationPositionError e) {
-        if (!result.isCompleted) {
-          result.completeError(errorFromWeb(e.code, e.message, timeout));
-        }
+        finish(
+          () => result.completeError(errorFromWeb(e.code, e.message, timeout)),
+        );
       }).toJS,
       web.PositionOptions(
         enableHighAccuracy: accuracy.index >= Accuracy.high.index,
@@ -72,6 +100,31 @@ final class WebWhereaboutsPlatform extends WhereaboutsPlatform {
     UnavailableReason.unsupportedPlatform,
     'Watching positions is not implemented on the web yet.',
   );
+}
+
+/// Calls [arm] once the geolocation permission is no longer being asked:
+/// at once if it is already decided (or the Permissions API is missing), or
+/// when the user answers the prompt.
+Future<void> _armWhenDecided(void Function() arm, bool Function() done) async {
+  final web.PermissionStatus status;
+  try {
+    status = await web.window.navigator.permissions
+        .query({'name': 'geolocation'}.jsify()! as JSObject)
+        .toDart;
+  } catch (_) {
+    arm();
+    return;
+  }
+  if (status.state != 'prompt') {
+    arm();
+    return;
+  }
+  status.onchange = ((web.Event _) {
+    if (done() || status.state != 'prompt') {
+      status.onchange = null;
+      if (!done()) arm();
+    }
+  }).toJS;
 }
 
 /// Converts a browser position. The Geolocation API reports the altitude

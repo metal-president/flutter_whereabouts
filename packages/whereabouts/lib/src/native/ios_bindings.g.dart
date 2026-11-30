@@ -59,9 +59,13 @@ extension type WhereaboutsBridge._(objc.ObjCObject object$)
   /// \param accuracy 0 lowest, 1 low, 2 balanced, 3 high, 4 best.
   ///
   /// \param timeoutMillis when to give up with code 3.
+  ///
+  /// \param engine the engine of the calling isolate
+  /// (<code>PlatformDispatcher.engineId</code>), or -1.
   static void current(
     int accuracy, {
     required int timeoutMillis,
+    required int engine,
     required ffi.Pointer<
       ffi.NativeFunction<
         ffi.Void Function(
@@ -85,19 +89,21 @@ extension type WhereaboutsBridge._(objc.ObjCObject object$)
     >
     done,
   }) {
-    _objc_msgSend_1yfy0uj(
+    _objc_msgSend_10u1d4t(
       _class_WhereaboutsBridge,
-      _sel_current_timeoutMillis_done_,
+      _sel_current_timeoutMillis_engine_done_,
       accuracy,
       timeoutMillis,
+      engine,
       done,
     );
   }
 
-  /// Drops every pending callback without calling it: the Flutter engine
-  /// that would receive them is gone.
-  static void detach() {
-    _objc_msgSend_1pl9qdv(_class_WhereaboutsBridge, _sel_detach);
+  /// Drops the pending callbacks of [engine] without calling them: the
+  /// isolate that would receive them is gone. Other engines’ requests go on.
+  /// Returns once nothing more is sent to that engine.
+  static void detach(int engine) {
+    _objc_msgSend_4sp4xj(_class_WhereaboutsBridge, _sel_detach_, engine);
   }
 
   /// The last position Core Location knows (<code>CLLocationManager.location</code>).
@@ -165,6 +171,69 @@ final _class_WhereaboutsBridge = objc.getClass(
     _class_WhereaboutsBridge_raw,
   ).cast(),
 );
+final _objc_msgSend_10u1d4t = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Long,
+          ffi.Long,
+          ffi.Long,
+          ffi.Pointer<
+            ffi.NativeFunction<
+              ffi.Void Function(
+                ffi.Long,
+                ffi.Double,
+                ffi.Double,
+                ffi.Double,
+                ffi.Double,
+                ffi.Double,
+                ffi.Double,
+                ffi.Double,
+                ffi.Double,
+                ffi.Double,
+                ffi.Double,
+                ffi.Double,
+                ffi.Double,
+                ffi.Double,
+                ffi.Double,
+              )
+            >
+          >,
+        )
+      >
+    >()
+    .asFunction<
+      void Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        int,
+        int,
+        int,
+        ffi.Pointer<
+          ffi.NativeFunction<
+            ffi.Void Function(
+              ffi.Long,
+              ffi.Double,
+              ffi.Double,
+              ffi.Double,
+              ffi.Double,
+              ffi.Double,
+              ffi.Double,
+              ffi.Double,
+              ffi.Double,
+              ffi.Double,
+              ffi.Double,
+              ffi.Double,
+              ffi.Double,
+              ffi.Double,
+              ffi.Double,
+            )
+          >
+        >,
+      )
+    >();
 final _objc_msgSend_151sglz = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
@@ -214,50 +283,13 @@ final _objc_msgSend_1cwp428 = objc.msgSendPointer
         ffi.Pointer<objc.NSZone>,
       )
     >();
-final _objc_msgSend_1pl9qdv = objc.msgSendPointer
-    .cast<
-      ffi.NativeFunction<
-        ffi.Void Function(
-          ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Pointer<objc.ObjCSelector>,
-        )
-      >
-    >()
-    .asFunction<
-      void Function(
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        ffi.Pointer<objc.ObjCSelector>,
-      )
-    >();
-final _objc_msgSend_1yfy0uj = objc.msgSendPointer
+final _objc_msgSend_4sp4xj = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
         ffi.Void Function(
           ffi.Pointer<objc.ObjCObjectImpl>,
           ffi.Pointer<objc.ObjCSelector>,
           ffi.Long,
-          ffi.Long,
-          ffi.Pointer<
-            ffi.NativeFunction<
-              ffi.Void Function(
-                ffi.Long,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-                ffi.Double,
-              )
-            >
-          >,
         )
       >
     >()
@@ -266,28 +298,6 @@ final _objc_msgSend_1yfy0uj = objc.msgSendPointer
         ffi.Pointer<objc.ObjCObjectImpl>,
         ffi.Pointer<objc.ObjCSelector>,
         int,
-        int,
-        ffi.Pointer<
-          ffi.NativeFunction<
-            ffi.Void Function(
-              ffi.Long,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-              ffi.Double,
-            )
-          >
-        >,
       )
     >();
 final _objc_msgSend_p21oe3 = objc.msgSendPointer
@@ -349,10 +359,10 @@ final _objc_msgSend_p21oe3 = objc.msgSendPointer
     >();
 late final _sel_alloc = objc.registerName("alloc");
 late final _sel_allocWithZone_ = objc.registerName("allocWithZone:");
-late final _sel_current_timeoutMillis_done_ = objc.registerName(
-  "current:timeoutMillis:done:",
+late final _sel_current_timeoutMillis_engine_done_ = objc.registerName(
+  "current:timeoutMillis:engine:done:",
 );
-late final _sel_detach = objc.registerName("detach");
+late final _sel_detach_ = objc.registerName("detach:");
 late final _sel_init = objc.registerName("init");
 late final _sel_isKindOfClass_ = objc.registerName("isKindOfClass:");
 late final _sel_lastKnown_ = objc.registerName("lastKnown:");

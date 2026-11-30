@@ -28,6 +28,11 @@ abstract class WhereaboutsPlatform {
   /// Allows subclasses.
   const WhereaboutsPlatform();
 
+  /// Whether [current] bounds `timeout` itself, so `Whereabouts.current`
+  /// adds no timer of its own. The web does: the browser's timeout starts
+  /// only once the user has answered the permission prompt.
+  bool get handlesTimeout => false;
+
   /// Determines a fresh position. A platform that can may return a cached
   /// one no older than [maxAge].
   Future<Position> current({

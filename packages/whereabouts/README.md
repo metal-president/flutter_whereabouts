@@ -162,6 +162,8 @@ settings (`activeWatches`), and records every call (`calls`, `callCount`).
   elsewhere `current` throws `UnavailableException`.
 - Some browsers, such as Safari, may show the permission prompt only when
   the request starts from a user action like a tap.
+- The `timeout` of `current` starts once the user has answered the
+  permission prompt, so a slow answer does not end the request.
 - There is no last known position: `lastKnown` throws
   `UnavailableException`. Use `current` with `maxAge` instead.
 

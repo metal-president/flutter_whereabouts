@@ -52,16 +52,36 @@ final class WhereaboutsBridgeTests: XCTestCase {
     XCTAssertTrue([0, 1, 6].contains(result.first ?? -1), "code \(result)")
   }
 
-  func testCurrentCallsBackExactlyOnceWithinItsTimeout() throws {
-    let selector = NSSelectorFromString("current:timeoutMillis:done:")
-    typealias Method = @convention(c) (AnyClass, Selector, Int, Int, Callback) -> Void
+  private func current(timeoutMillis: Int, engine: Int) throws {
+    let selector = NSSelectorFromString("current:timeoutMillis:engine:done:")
+    typealias Method = @convention(c) (AnyClass, Selector, Int, Int, Int, Callback) -> Void
     let imp = try XCTUnwrap(class_getMethodImplementation(object_getClass(bridge), selector))
-    unsafeBitCast(imp, to: Method.self)(bridge, selector, 4, 1000, recordResult)
+    unsafeBitCast(imp, to: Method.self)(bridge, selector, 4, timeoutMillis, engine, recordResult)
+  }
+
+  func testCurrentCallsBackExactlyOnceWithinItsTimeout() throws {
+    try current(timeoutMillis: 1000, engine: 1)
 
     // The native timer ends the request after 1 second at the latest.
     let result = codes(after: 2.5)
     XCTAssertEqual(result.count, 1)
     // A position, no permission, services off or no fix in time.
     XCTAssertTrue([0, 1, 2, 3].contains(result.first ?? -1), "code \(result)")
+  }
+
+  func testDetachDropsOnlyThatEnginesRequests() throws {
+    // Granted permission is needed for requests to stay pending; without it
+    // both end at once, and there is nothing to drop.
+    try current(timeoutMillis: 1000, engine: 41)
+    try current(timeoutMillis: 1000, engine: 42)
+    let detach = NSSelectorFromString("detach:")
+    typealias Detach = @convention(c) (AnyClass, Selector, Int) -> Void
+    let imp = try XCTUnwrap(class_getMethodImplementation(object_getClass(bridge), detach))
+    unsafeBitCast(imp, to: Detach.self)(bridge, detach, 41)
+
+    let result = codes(after: 2.5)
+    // Engine 42's request always ends; engine 41's ends only if it ended
+    // before the detach (for example without permission).
+    XCTAssertTrue(result.count == 1 || result.count == 2, "codes \(result)")
   }
 }

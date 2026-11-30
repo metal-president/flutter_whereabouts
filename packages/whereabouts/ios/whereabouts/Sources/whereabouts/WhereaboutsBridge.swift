@@ -30,11 +30,14 @@ public final class WhereaboutsBridge: NSObject {
   /// - Parameters:
   ///   - accuracy: 0 lowest, 1 low, 2 balanced, 3 high, 4 best.
   ///   - timeoutMillis: when to give up with code 3.
+  ///   - engine: the engine of the calling isolate
+  ///     (`PlatformDispatcher.engineId`), or -1.
   @objc public static func current(
-    _ accuracy: Int, timeoutMillis: Int, done: WhereaboutsCallback
+    _ accuracy: Int, timeoutMillis: Int, engine: Int, done: WhereaboutsCallback
   ) {
     LocationThread.shared.run {
-      LocationService.shared.current(accuracy: accuracy, timeoutMillis: timeoutMillis, done: done)
+      LocationService.shared.current(
+        accuracy: accuracy, timeoutMillis: timeoutMillis, engine: engine, done: done)
     }
   }
 
@@ -43,10 +46,11 @@ public final class WhereaboutsBridge: NSObject {
     LocationThread.shared.run { LocationService.shared.lastKnown(done: done) }
   }
 
-  /// Drops every pending callback without calling it: the Flutter engine
-  /// that would receive them is gone.
-  @objc public static func detach() {
-    LocationThread.shared.run { LocationService.shared.cancelAll() }
+  /// Drops the pending callbacks of [engine] without calling them: the
+  /// isolate that would receive them is gone. Other engines' requests go on.
+  /// Returns once nothing more is sent to that engine.
+  @objc public static func detach(_ engine: Int) {
+    LocationThread.shared.sync { LocationService.shared.cancel(engine: engine) }
   }
 }
 
@@ -146,6 +150,21 @@ final class LocationThread: Thread {
     CFRunLoopPerformBlock(runLoop, CFRunLoopMode.defaultMode.rawValue, block)
     CFRunLoopWakeUp(runLoop)
   }
+
+  /// Runs [block] on this thread and waits for it. This thread never waits
+  /// for another one, so this cannot deadlock.
+  func sync(_ block: @escaping () -> Void) {
+    if Thread.current === self {
+      block()
+      return
+    }
+    let done = DispatchSemaphore(value: 0)
+    run {
+      block()
+      done.signal()
+    }
+    done.wait()
+  }
 }
 
 /// The state shared by the requests. Used on `LocationThread` only.
@@ -193,12 +212,12 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     return nil
   }
 
-  func current(accuracy: Int, timeoutMillis: Int, done: WhereaboutsCallback) {
+  func current(accuracy: Int, timeoutMillis: Int, engine: Int, done: WhereaboutsCallback) {
     if let code = precondition() {
       send(done, code)
       return
     }
-    let request = OneShotRequest(done: done) { [weak self] finished in
+    let request = OneShotRequest(engine: engine, done: done) { [weak self] finished in
       self?.requests.removeAll { $0 === finished }
     }
     requests.append(request)
@@ -217,22 +236,26 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     }
   }
 
-  func cancelAll() {
-    let pending = requests
-    requests.removeAll()
-    for request in pending { request.cancel() }
+  /// Drops the requests of [engine]; -1 (unknown) requests are kept.
+  func cancel(engine: Int) {
+    let dropped = requests.filter { $0.engine == engine }
+    requests.removeAll { $0.engine == engine }
+    for request in dropped { request.cancel() }
   }
 }
 
 /// One `current()` call: its own manager, `requestLocation()` and a timer.
 /// Used on `LocationThread` only.
 final class OneShotRequest: NSObject, CLLocationManagerDelegate {
+  /// The engine of the calling isolate, or -1.
+  let engine: Int
   private let manager = CLLocationManager()
   private var done: WhereaboutsCallback?
   private var timer: Timer?
   private let onFinish: (OneShotRequest) -> Void
 
-  init(done: WhereaboutsCallback, onFinish: @escaping (OneShotRequest) -> Void) {
+  init(engine: Int, done: WhereaboutsCallback, onFinish: @escaping (OneShotRequest) -> Void) {
+    self.engine = engine
     self.done = done
     self.onFinish = onFinish
   }

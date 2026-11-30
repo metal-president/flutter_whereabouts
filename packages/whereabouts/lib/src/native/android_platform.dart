@@ -9,6 +9,7 @@ import '../platform.dart';
 import '../position.dart';
 import '../settings.dart';
 import 'android_bindings.g.dart' as android;
+import 'engine.dart';
 import 'native_result.dart';
 
 /// The Android platform: Google Play services or the platform
@@ -29,6 +30,7 @@ final class AndroidWhereaboutsPlatform extends WhereaboutsPlatform {
         accuracy.index,
         timeout.inMilliseconds,
         maxAge?.inMilliseconds ?? 0,
+        currentEngineId(),
         listener,
       ),
     );
@@ -38,7 +40,10 @@ final class AndroidWhereaboutsPlatform extends WhereaboutsPlatform {
 
   @override
   Future<Position?> lastKnown() async => decodeNativeResult(
-    await _call(android.WhereaboutsBridge.lastKnown),
+    await _call(
+      (listener) =>
+          android.WhereaboutsBridge.lastKnown(currentEngineId(), listener),
+    ),
     ios: false,
     timeout: Duration.zero,
   );

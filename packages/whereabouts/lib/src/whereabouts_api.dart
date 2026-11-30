@@ -30,7 +30,9 @@ abstract final class Whereabouts {
   /// right away when there is one (whatever its accuracy).
   ///
   /// Throws [LocationTimeoutException] if no position comes within
-  /// [timeout], which includes the time spent on the cached position.
+  /// [timeout], which includes the time spent on the cached position. On
+  /// the web, [timeout] starts once the user has answered the browser's
+  /// permission prompt.
   static Future<Position> current({
     Accuracy accuracy = Accuracy.high,
     Duration timeout = defaultCurrentTimeout,
@@ -61,11 +63,16 @@ abstract final class Whereabouts {
     }
     final remaining = timeout - clock.elapsed;
     if (remaining <= Duration.zero) throw LocationTimeoutException(timeout);
-    return _limit(
-      platform.current(accuracy: accuracy, timeout: remaining, maxAge: maxAge),
-      remaining,
-      reported: timeout,
+    final position = platform.current(
+      accuracy: accuracy,
+      timeout: remaining,
+      maxAge: maxAge,
     );
+    // A platform that bounds the timeout itself is not cut short, for
+    // example while the browser's permission prompt is open.
+    return platform.handlesTimeout
+        ? position
+        : _limit(position, remaining, reported: timeout);
   }
 
   /// The last position the device knows, without determining a new one, or
