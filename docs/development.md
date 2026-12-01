@@ -13,6 +13,7 @@
 | Path | Contents |
 | --- | --- |
 | `packages/whereabouts` | Core package: the location API shared by the other packages. |
+| `packages/whereabouts_geocoding` | Forward and reverse geocoding. Independent of the core package. |
 | `example` | Example app; CI builds it for Android and iOS. |
 | `tool` | Repository scripts. |
 | `docs` | Development and release notes. |

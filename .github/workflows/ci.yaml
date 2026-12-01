@@ -265,7 +265,9 @@ jobs:
       - run: flutter build ios --simulator --debug
         working-directory: example
       - name: Check that CocoaPods built the plugin
-        run: grep -q 'whereabouts' ios/Podfile.lock
+        run: |
+          grep -q 'whereabouts (' ios/Podfile.lock
+          grep -q 'whereabouts_geocoding (' ios/Podfile.lock
         working-directory: example
 
   # Xcode 27 is a preview image on GitHub; not a required check.
@@ -297,5 +299,7 @@ jobs:
         working-directory: example
       - name: Check that CocoaPods built the plugin
         if: matrix.dependency-manager == 'cocoapods'
-        run: grep -q 'whereabouts' ios/Podfile.lock
+        run: |
+          grep -q 'whereabouts (' ios/Podfile.lock
+          grep -q 'whereabouts_geocoding (' ios/Podfile.lock
         working-directory: example
