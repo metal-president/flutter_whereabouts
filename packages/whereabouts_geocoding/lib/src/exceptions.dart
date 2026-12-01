@@ -14,7 +14,7 @@ enum GeocodingUnavailableReason {
 ///
 /// ```dart
 /// try {
-///   await Geocoding.forward('Tokyo Station');
+///   await Geocoding.forward('1-9-1 Marunouchi, Chiyoda, Tokyo');
 /// } on GeocodingException catch (e) {
 ///   switch (e) {
 ///     case GeocodingUnavailableException(): // hide the feature

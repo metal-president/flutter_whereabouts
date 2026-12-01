@@ -13,7 +13,9 @@ class GeocodingSection extends StatefulWidget {
 }
 
 class _GeocodingSectionState extends State<GeocodingSection> {
-  final _address = TextEditingController(text: 'Tokyo Station');
+  final _address = TextEditingController(
+    text: '1-9-1 Marunouchi, Chiyoda, Tokyo',
+  );
   Locale? _locale;
   String _result = 'Tap a button.';
   bool _busy = false;

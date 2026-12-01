@@ -86,7 +86,7 @@ Nothing found is not an error: the list is empty. Failures are
 
 ```dart
 try {
-  final places = await Geocoding.forward('Tokyo Station');
+  final places = await Geocoding.forward('1-9-1 Marunouchi, Chiyoda, Tokyo');
   print(places.isEmpty ? 'Not found.' : places.first.formattedAddress);
 } on GeocodingException catch (e) {
   switch (e) {
@@ -211,9 +211,9 @@ place of `Geocoding.provider` while installed.
 - Apple limits how many geocoding requests an app may send in a short
   time. whereabouts_geocoding sends one request at a time, in order; a
   request that waits for earlier ones keeps its `timeout`. When Apple
-  refuses a request, it throws `GeocodingRateLimitException`. Geocode in
-  response to the user, not for many coordinates in a row, and keep the
-  results you need again.
+  refuses a request, the call throws `GeocodingRateLimitException`.
+  Geocode in response to the user rather than for many coordinates in a
+  row, and cache the results you need again.
 - Before iOS 26, Core Location reports a refused request and a network
   failure with the same error. While the device is online it is reported as
   `GeocodingRateLimitException`, and while it is offline as
@@ -225,7 +225,7 @@ place of `Geocoding.provider` while installed.
 ### Android
 
 - Some devices have no geocoder (`Geocoder.isPresent()` is false), for
-  example devices without Google services. There `isAvailable` is false
+  example some devices without Google Play services. There `isAvailable` is false
   and calls throw `GeocodingUnavailableException`. Some devices also leave
   parts such as the country code empty.
 - Android does not tell a network failure from other failures: every
