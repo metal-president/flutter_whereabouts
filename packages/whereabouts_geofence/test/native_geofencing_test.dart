@@ -1,0 +1,242 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:whereabouts_geofence/src/native/ios_platform.dart';
+import 'package:whereabouts_geofence/src/native/native_geofencing.dart';
+import 'package:whereabouts_geofence/whereabouts_geofence.dart';
+
+final class _Bridge implements GeofenceBridge {
+  final log = <String>[];
+  final receivers = <int, void Function(String)>{};
+  final results = <BridgeRequest, String>{};
+  int dispatcher = 0;
+  int handler = 0;
+
+  @override
+  Future<String> request(BridgeRequest request, String? argument) {
+    log.add('${request.name} $argument');
+    return Future.value(results[request] ?? '{"code":0}');
+  }
+
+  @override
+  void startReceiving(
+    int receiver, {
+    required bool headless,
+    required void Function(String json) onEvent,
+  }) {
+    log.add('start headless: $headless');
+    receivers[receiver] = onEvent;
+  }
+
+  @override
+  void stopReceiving(int receiver) {
+    log.add('stop');
+    receivers.remove(receiver);
+  }
+
+  @override
+  void acknowledge(int seq) => log.add('ack $seq');
+
+  @override
+  void storeHandles(int dispatcher, int handler) {
+    this.dispatcher = dispatcher;
+    this.handler = handler;
+    log.add('handles');
+  }
+
+  @override
+  int handlerHandle() => handler;
+
+  void send(int seq, String id, [String transition = 'enter']) {
+    final event = jsonEncode({
+      'seq': seq,
+      'id': id,
+      'transition': transition,
+      'timestamp': 0,
+    });
+    for (final r in receivers.values.toList()) {
+      r(event);
+    }
+  }
+}
+
+final class _Platform extends NativeGeofencing {
+  _Platform(this.bridge);
+
+  @override
+  final _Bridge bridge;
+}
+
+final _handled = <String>[];
+
+@pragma('vm:entry-point')
+Future<void> _topLevelHandler(GeofenceEvent event) async {
+  _handled.add('top ${event.id}');
+}
+
+Future<void> _settle() => Future<void>.delayed(Duration.zero);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late _Bridge bridge;
+  late _Platform platform;
+
+  setUp(() {
+    bridge = _Bridge();
+    platform = _Platform(bridge);
+    _handled.clear();
+  });
+
+  test('requests decode their results', () async {
+    bridge.results[BridgeRequest.capabilities] = jsonEncode({
+      'code': 0,
+      'capabilities': {
+        'unavailableReason': null,
+        'maxGeofences': 100,
+        'maxRadius': null,
+        'supportsDwell': true,
+        'requiresBackgroundPermission': true,
+      },
+    });
+    expect((await platform.capabilities()).maxGeofences, 100);
+
+    await platform.add([
+      Geofence.circle(id: 'a', latitude: 1, longitude: 2, radius: 100),
+    ]);
+    await platform.remove(['a', 'b"']);
+    await platform.removeAll();
+    expect(bridge.log.skip(1), [
+      startsWith('add [{"id":"a"'),
+      r'remove ["a","b\""]',
+      'removeAll null',
+    ]);
+
+    await platform.setRotation(GeofenceRotation.newest);
+    expect(bridge.log.last, 'setRotation newest');
+    bridge.results[BridgeRequest.rotation] = '{"code":0,"rotation":"none"}';
+    expect(await platform.rotation(), GeofenceRotation.none);
+    bridge.results[BridgeRequest.rotation] = '{"code":0,"rotation":"x"}';
+    expect(await platform.rotation(), GeofenceRotation.nearest);
+
+    bridge.results[BridgeRequest.add] = '{"code":3,"limit":100}';
+    await expectLater(
+      platform.add([
+        Geofence.circle(id: 'a', latitude: 1, longitude: 2, radius: 100),
+      ]),
+      throwsA(isA<GeofenceLimitException>()),
+    );
+  });
+
+  test('receives events while the stream has listeners', () async {
+    final events = <String>[];
+    final sub = platform.events.listen((e) => events.add(e.id));
+    expect(bridge.log, ['start headless: false']);
+
+    bridge.send(1, 'home');
+    bridge.send(2, 'work', 'exit');
+    await _settle();
+    await _settle();
+    expect(events, ['home', 'work']);
+    expect(bridge.log, ['start headless: false', 'ack 1', 'ack 2']);
+
+    await sub.cancel();
+    expect(bridge.log.last, 'stop');
+    expect(bridge.receivers, isEmpty);
+  });
+
+  test('runs the handler before the stream, then acknowledges', () async {
+    final log = <String>[];
+    await platform.setBackgroundHandler(_topLevelHandler);
+    expect(bridge.handler, isNot(0));
+    expect(bridge.dispatcher, isNot(0));
+    final sub = platform.events.listen((e) => log.add('stream ${e.id}'));
+
+    bridge.send(5, 'home');
+    await _settle();
+    await _settle();
+    expect(_handled, ['top home']);
+    expect(log, ['stream home']);
+    expect(bridge.log.last, 'ack 5');
+
+    // Still receiving for the handler after the listener leaves.
+    await sub.cancel();
+    expect(bridge.log.last, isNot('stop'));
+
+    await platform.setBackgroundHandler(null);
+    expect(bridge.handler, 0);
+    expect(bridge.log.last, 'stop');
+  });
+
+  test('runs the stored handler when this isolate has none', () async {
+    final first = _Platform(_Bridge());
+    await first.setBackgroundHandler(_topLevelHandler);
+    bridge.handler = first.bridge.handler;
+
+    final sub = platform.events.listen((_) {});
+    bridge.send(1, 'a');
+    await _settle();
+    await _settle();
+    expect(_handled, ['top a']);
+    await sub.cancel();
+  });
+
+  test('a failing handler still acknowledges the event', () async {
+    final errors = <FlutterErrorDetails>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = errors.add;
+    addTearDown(() => FlutterError.onError = previous);
+
+    await platform.setBackgroundHandler(_failingHandler);
+    bridge.send(9, 'x');
+    await _settle();
+    await _settle();
+    expect(errors.single.exception, isA<StateError>());
+    expect(bridge.log.last, 'ack 9');
+    await platform.setBackgroundHandler(null);
+  });
+
+  test('an invalid event is acknowledged without handling', () async {
+    final events = <GeofenceEvent>[];
+    final sub = platform.events.listen(events.add);
+    for (final r in bridge.receivers.values) {
+      r('{"seq":4,"id":"a","transition":"nope","timestamp":0}');
+    }
+    await _settle();
+    expect(events, isEmpty);
+    expect(bridge.log.last, 'ack 4');
+    await sub.cancel();
+  });
+
+  test('closures are refused as handlers', () async {
+    await expectLater(
+      platform.setBackgroundHandler((_) {}),
+      throwsArgumentError,
+    );
+    expect(bridge.handler, 0);
+  });
+
+  test('the background isolate receives as headless', () {
+    platform.runInBackground();
+    expect(bridge.log, ['start headless: true']);
+  });
+
+  test('iOS refuses dwell times', () {
+    expect(
+      () => IosGeofencing().checkGeofences([
+        Geofence.circle(
+          id: 'a',
+          latitude: 0,
+          longitude: 0,
+          radius: 100,
+          dwell: const Duration(minutes: 1),
+        ),
+      ]),
+      throwsA(isA<GeofenceUnsupportedException>()),
+    );
+  });
+}
+
+@pragma('vm:entry-point')
+void _failingHandler(GeofenceEvent event) => throw StateError('boom');

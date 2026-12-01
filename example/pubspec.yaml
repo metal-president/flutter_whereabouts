@@ -13,6 +13,7 @@ dependencies:
   material_ui: ^1.11.1
   whereabouts: any
   whereabouts_geocoding: any
+  whereabouts_geofence: any
 
 dev_dependencies:
   flutter_test:

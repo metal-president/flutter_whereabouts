@@ -14,6 +14,7 @@
 | --- | --- |
 | `packages/whereabouts` | Core package: the location API shared by the other packages. |
 | `packages/whereabouts_geocoding` | Forward and reverse geocoding. Independent of the core package. |
+| `packages/whereabouts_geofence` | Geofencing, with events while the app is not running. Independent of the core package. |
 | `example` | Example app; CI builds it for Android and iOS. |
 | `tool` | Repository scripts. |
 | `docs` | Development and release notes. |
@@ -33,9 +34,13 @@ fvm flutter pub get
 - No platform channels: iOS code is called through the Objective-C runtime
   with FFI (`package:objective_c`, FFIgen), Android code through JNI
   (`package:jni`, JNIgen). Each plugin's registration class only keeps the
-  native code linked.
+  native code linked (whereabouts_geofence's also starts the background
+  engine for its handler).
 - Native code: Swift on iOS (Swift Package Manager), Java on Android
-  (JNIgen reads the Java sources).
+  (JNIgen reads the Java sources). Objective-C only where Swift cannot be
+  used: whereabouts_geofence's `+load` (Swift forbids `+load`), which must
+  run before any Flutter engine when iOS launches the app in the
+  background.
 - Minimums: Flutter 3.50, Dart 3.14, iOS 15.0, Android minSdk 24
   (compileSdk 36).
 - Packages declare no runtime permissions and no foreground service in

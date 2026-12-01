@@ -2,15 +2,22 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:whereabouts/whereabouts.dart';
+import 'package:whereabouts_geofence/whereabouts_geofence.dart';
 
 import 'geocoding_section.dart';
+import 'geofence_section.dart';
 
 // The example does not ask for the location permission itself. Grant it in
 // the system settings, or from the command line:
 //   iOS simulator:    xcrun simctl privacy booted grant location com.t-tech-app.whereaboutsExample
 //   Android emulator: adb shell pm grant com.t_tech_app.whereabouts_example android.permission.ACCESS_FINE_LOCATION
+// Geofencing also needs location at all times:
+//   iOS simulator:    xcrun simctl privacy booted grant location-always com.t-tech-app.whereaboutsExample
+//   Android emulator: adb shell pm grant com.t_tech_app.whereabouts_example android.permission.ACCESS_BACKGROUND_LOCATION
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Geofencing.setBackgroundHandler(onGeofence);
   runApp(const ExampleApp());
 }
 
@@ -182,6 +189,8 @@ class _LocationPageState extends State<LocationPage> {
           for (final e in _events) Text(e, key: ValueKey(e)),
           const Divider(height: 32),
           const GeocodingSection(),
+          const Divider(height: 32),
+          const GeofenceSection(),
         ],
       ),
     );
