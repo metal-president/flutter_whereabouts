@@ -81,9 +81,13 @@ jobs:
 
   build-android:
     needs: changes
-    # Skipped for docs-only pull requests; runs if the check itself failed.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    # For docs-only pull requests the job runs and skips its steps, so that
+    # its required matrix checks are reported (a job skipped as a whole
+    # reports none of them).
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    env:
+      CODE: ${{ needs.changes.outputs.code != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -94,28 +98,36 @@ jobs:
           - { channel: beta, gms: true }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.CODE == 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: env.CODE == 'true'
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: env.CODE == 'true'
         with:
           flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
           channel: ${{ matrix.channel }}
           cache: true
       - run: flutter build apk --debug -Pwhereabouts.useGms=${{ matrix.gms }}
+        if: env.CODE == 'true'
         working-directory: example
 
   # JVM tests (Robolectric) of the Java code, with and without Google Play
   # services.
   android-unit-test:
     needs: changes
-    # Skipped for docs-only pull requests; runs if the check itself failed.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    # For docs-only pull requests the job runs and skips its steps, so that
+    # its required matrix checks are reported (a job skipped as a whole
+    # reports none of them).
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    env:
+      CODE: ${{ needs.changes.outputs.code != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -123,21 +135,26 @@ jobs:
         gms: [true, false]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.CODE == 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: env.CODE == 'true'
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: env.CODE == 'true'
         with:
           flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
           channel: ${{ matrix.channel }}
           cache: true
       - run: flutter build apk --config-only
+        if: env.CODE == 'true'
         working-directory: example
       - name: Test every plugin with Java tests
+        if: env.CODE == 'true'
         working-directory: example/android
         run: |
           tasks=""
@@ -151,24 +168,32 @@ jobs:
   # Tests of the web platform, in Chrome.
   web-test:
     needs: changes
-    # Skipped for docs-only pull requests; runs if the check itself failed.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    # For docs-only pull requests the job runs and skips its steps, so that
+    # its required matrix checks are reported (a job skipped as a whole
+    # reports none of them).
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    env:
+      CODE: ${{ needs.changes.outputs.code != 'false' }}
     strategy:
       fail-fast: false
       matrix:
         channel: [stable]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.CODE == 'true'
         with:
           persist-credentials: false
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: env.CODE == 'true'
         with:
           flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
           channel: ${{ matrix.channel }}
           cache: true
       - run: flutter pub get
+        if: env.CODE == 'true'
       - name: Test every package that has web tests
+        if: env.CODE == 'true'
         run: |
           for dir in packages/*/; do
             if [ -f "$dir/test/web_test.dart" ]; then
@@ -178,31 +203,40 @@ jobs:
 
   android-lint:
     needs: changes
-    # Skipped for docs-only pull requests; runs if the check itself failed.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    # For docs-only pull requests the job runs and skips its steps, so that
+    # its required matrix checks are reported (a job skipped as a whole
+    # reports none of them).
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    env:
+      CODE: ${{ needs.changes.outputs.code != 'false' }}
     strategy:
       fail-fast: false
       matrix:
         channel: [stable]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.CODE == 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: env.CODE == 'true'
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: env.CODE == 'true'
         with:
           flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
           channel: ${{ matrix.channel }}
           cache: true
       - run: flutter build apk --config-only
+        if: env.CODE == 'true'
         working-directory: example
       # NewApi: APIs above minSdk 24 must sit behind a version check.
       - name: Lint every plugin
+        if: env.CODE == 'true'
         working-directory: example/android
         run: |
           tasks=""
