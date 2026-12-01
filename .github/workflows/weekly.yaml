@@ -1,16 +1,61 @@
 name: Weekly
 
-# The iOS build on the latest Flutter beta, once a week and on demand. CI
-# builds iOS on stable only, to keep pull request checks short.
+# The analysis, the tests and the example builds on the latest Flutter beta,
+# once a week and on demand, to find breaking changes before they reach a
+# stable release. Pull request CI runs on the stable version in .fvmrc only.
 on:
   schedule:
-    - cron: "0 3 * * 1"
+    - cron: "23 0 * * 4"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  analyze-test-beta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: beta
+      - run: flutter --version
+      - run: flutter pub get
+      - run: flutter analyze packages example tool
+      - name: Test every package that has tests
+        run: |
+          for dir in packages/*/ example/; do
+            if [ -d "$dir/test" ]; then
+              (cd "$dir" && flutter test)
+            fi
+          done
+
+  build-android-beta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # true: with Google Play services (default); false: without.
+        gms: [true, false]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: beta
+      - run: flutter --version
+      - run: flutter build apk --debug -Pwhereabouts.useGms=${{ matrix.gms }}
+        working-directory: example
+
   build-ios-beta:
     runs-on: macos-latest
     # A hung beta toolchain must not hold a macOS runner for hours.
