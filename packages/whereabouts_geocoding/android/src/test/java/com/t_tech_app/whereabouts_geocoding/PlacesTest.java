@@ -73,14 +73,14 @@ public class PlacesTest {
 
   @Test
   public void leavesOutANameThatIsOnlyANumber() throws Exception {
-    for (String number : new String[] {"9", "９", "1-9", "１－９"}) {
+    for (String number : new String[] {"9", "９", "1-9", "１－９", "９−１", "9‐1"}) {
       Address a = tokyoStation();
       a.setFeatureName(number);
       assertFalse(number, Places.encodeAddress(a).has("name"));
     }
     Address same = tokyoStation();
     same.setFeatureName("９");
-    same.setSubThoroughfare("９");
+    same.setSubThoroughfare(" ９ ");
     assertNull(Places.name(same));
     Address landmark = tokyoStation();
     landmark.setFeatureName(" 東京駅 ");

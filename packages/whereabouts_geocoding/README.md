@@ -201,7 +201,9 @@ place of `Geocoding.provider` while installed.
 - Calls work from other isolates of the app too, for example ones started
   with `Isolate.run`.
 - During development, the results of requests still running when you hot
-  restart are dropped.
+  restart are dropped. Requests started from other isolates (such as
+  `Isolate.run`) are not: on iOS they keep their place in the queue until
+  they end or time out.
 
 ### iOS
 

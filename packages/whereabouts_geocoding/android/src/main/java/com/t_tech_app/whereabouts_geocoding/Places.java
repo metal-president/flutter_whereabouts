@@ -70,13 +70,19 @@ final class Places {
     String name = address.getFeatureName();
     if (name == null) return null;
     String trimmed = name.trim();
-    if (trimmed.equals(address.getSubThoroughfare())) return null;
-    boolean number = !trimmed.isEmpty();
+    String number = address.getSubThoroughfare();
+    if (number != null && trimmed.equals(number.trim())) return null;
+    boolean digits = !trimmed.isEmpty();
     for (int i = 0; i < trimmed.length(); i++) {
       char c = trimmed.charAt(i);
-      if (!Character.isDigit(c) && c != '-' && c != '\uFF0D') number = false;
+      if (!Character.isDigit(c) && !isDash(c)) digits = false;
     }
-    return number ? null : trimmed;
+    return digits ? null : trimmed;
+  }
+
+  /** Hyphens and dashes that join the numbers of a block or building. */
+  private static boolean isDash(char c) {
+    return c == '-' || c == '\uFF0D' || c == '\u2212' || (c >= '\u2010' && c <= '\u2015');
   }
 
   /** The address lines joined with ", ", or null when there are none. */

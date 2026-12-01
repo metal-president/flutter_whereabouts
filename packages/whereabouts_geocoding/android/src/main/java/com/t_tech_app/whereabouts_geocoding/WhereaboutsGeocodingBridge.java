@@ -42,7 +42,8 @@ public final class WhereaboutsGeocodingBridge {
     void onResult(@NonNull String json);
   }
 
-  @Nullable static Context context;
+  /** Set by the plugin on the main thread; read from the threads of Dart isolates. */
+  @Nullable static volatile Context context;
 
   private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
