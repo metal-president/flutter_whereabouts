@@ -14,8 +14,10 @@ final class _Provider extends GeocodingProvider {
   bool available = true;
   Future<List<Place>>? pending;
 
+  Future<bool>? availability;
+
   @override
-  Future<bool> isAvailable() async => available;
+  Future<bool> isAvailable() => availability ?? Future.value(available);
 
   @override
   Future<List<Place>> reverse(
@@ -194,6 +196,18 @@ void main() {
       expect(await Geocoding.isAvailable(), isTrue);
       provider.available = false;
       expect(await Geocoding.isAvailable(), isFalse);
+    });
+
+    test('isAvailable is false when the provider does not answer', () async {
+      provider.availability = Completer<bool>().future;
+      const timeout = Duration(milliseconds: 50);
+      final clock = Stopwatch()..start();
+      expect(await Geocoding.isAvailable(timeout: timeout), isFalse);
+      expect(clock.elapsed, greaterThanOrEqualTo(timeout));
+      await expectLater(
+        Geocoding.isAvailable(timeout: Duration.zero),
+        throwsArgumentError,
+      );
     });
 
     test('is cut to maxResults', () async {

@@ -34,7 +34,21 @@ abstract final class Geocoding {
   ///
   /// A true result does not promise that a request succeeds: the geocoder
   /// still needs a network connection.
-  static Future<bool> isAvailable() => GeocodingRegistry.platform.isAvailable();
+  ///
+  /// The platforms answer at once; a [provider] may take longer, for example
+  /// when it asks its service. Without an answer within [timeout], the result
+  /// is false.
+  ///
+  /// Throws an [ArgumentError] if [timeout] is not positive.
+  static Future<bool> isAvailable({Duration timeout = defaultTimeout}) async {
+    if (timeout <= Duration.zero) {
+      throw ArgumentError.value(timeout, 'timeout', 'must be positive');
+    }
+    return GeocodingRegistry.platform.isAvailable().timeout(
+      timeout,
+      onTimeout: () => false,
+    );
+  }
 
   /// The addresses at [latitude], [longitude], most relevant first, at most
   /// [maxResults]. Often just one.

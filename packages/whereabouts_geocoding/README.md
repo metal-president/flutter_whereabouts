@@ -101,7 +101,8 @@ try {
 
 `Geocoding.isAvailable()` tells whether geocoding can be used at all: it is
 false on Android devices without a geocoder, and on the web without a
-provider.
+provider. The platforms answer at once; a provider has `timeout` (10 seconds
+by default) to answer, after which the result is false.
 
 ### Your own provider
 

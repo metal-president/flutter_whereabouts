@@ -96,13 +96,19 @@ public final class WhereaboutsGeocodingBridge {
       long engine,
       @NonNull ResultListener listener) {
     Request request = start(timeoutMillis, engine, listener);
-    Geocoder geocoder = geocoder(locale, request);
-    if (geocoder == null) return;
-    int max = Math.max(maxResults, 1);
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      Async.reverse(geocoder, latitude, longitude, max, request);
-    } else {
-      WORKERS.execute(() -> request.run(() -> legacyReverse(geocoder, latitude, longitude, max)));
+    // Once the request exists, it ends with a callback: nothing is thrown to Dart.
+    try {
+      Geocoder geocoder = geocoder(locale, request);
+      if (geocoder == null) return;
+      int max = Math.max(maxResults, 1);
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Async.reverse(geocoder, latitude, longitude, max, request);
+      } else {
+        WORKERS.execute(
+            () -> request.run(() -> legacyReverse(geocoder, latitude, longitude, max)));
+      }
+    } catch (RuntimeException e) {
+      request.finish(Places.error(Places.FAILED, String.valueOf(e.getMessage())));
     }
   }
 
@@ -122,13 +128,18 @@ public final class WhereaboutsGeocodingBridge {
       long engine,
       @NonNull ResultListener listener) {
     Request request = start(timeoutMillis, engine, listener);
-    Geocoder geocoder = geocoder(locale, request);
-    if (geocoder == null) return;
-    int max = Math.max(maxResults, 1);
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      Async.forward(geocoder, address, max, request);
-    } else {
-      WORKERS.execute(() -> request.run(() -> legacyForward(geocoder, address, max)));
+    // Once the request exists, it ends with a callback: nothing is thrown to Dart.
+    try {
+      Geocoder geocoder = geocoder(locale, request);
+      if (geocoder == null) return;
+      int max = Math.max(maxResults, 1);
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Async.forward(geocoder, address, max, request);
+      } else {
+        WORKERS.execute(() -> request.run(() -> legacyForward(geocoder, address, max)));
+      }
+    } catch (RuntimeException e) {
+      request.finish(Places.error(Places.FAILED, String.valueOf(e.getMessage())));
     }
   }
 

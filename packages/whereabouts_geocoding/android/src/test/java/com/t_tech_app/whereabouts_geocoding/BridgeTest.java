@@ -128,6 +128,19 @@ public class BridgeTest {
   }
 
   @Test
+  public void reportsAFailingGeocoderWithoutThrowing() throws Exception {
+    WhereaboutsGeocodingBridge.factory =
+        (c, locale) -> {
+          throw new IllegalStateException("no geocoder service");
+        };
+    Result result = new Result();
+    WhereaboutsGeocodingBridge.reverse(35.6812, 139.7671, null, 5, 10_000, -1, result);
+    JSONObject json = result.await();
+    assertEquals(Places.FAILED, json.getInt("code"));
+    assertEquals("no geocoder service", json.getString("message"));
+  }
+
+  @Test
   public void reportsAMissingContext() throws Exception {
     WhereaboutsGeocodingBridge.context = null;
     Result result = new Result();
