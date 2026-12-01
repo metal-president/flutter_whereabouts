@@ -121,9 +121,11 @@ fvm flutter build ios --simulator --debug
   Flutter version used for development and CI, and may move to the latest
   stable release at any time.
 - **Flutter beta.** A weekly workflow, which can also be run by hand,
-  runs the analysis, the tests and the example builds for Android and iOS
-  on the latest Flutter beta, to find breaking changes before they reach a
-  stable release. Pull request CI runs on the pinned stable version only.
+  runs the analysis, the tests, the check of the README code examples and
+  the example builds for Android and iOS (with Swift Package Manager and
+  with CocoaPods) on the latest Flutter beta, to find breaking changes
+  before they reach a stable release. Pull request CI runs on the pinned
+  stable version only.
 - **Build values follow Flutter.** The values below are the defaults of the
   lowest supported Flutter and of its plugin template. They are reviewed
   together whenever the lowest supported Flutter is raised. There are two
@@ -134,8 +136,7 @@ fvm flutter build ios --simulator --debug
     `targetSdk`; the app does.
   - The Android Gradle Plugin of the packages, the examples and CI, and the
     Kotlin Gradle plugin of the packages that use Kotlin, are the plugin
-    template's values.
-    Dependabot does not update them.
+    template's values. Dependabot does not update them.
   - The examples use the latest Gradle and the latest versions of their
     other plugins.
   - Every `gradle-wrapper.properties` sets `distributionSha256Sum` to the
@@ -166,7 +167,8 @@ fvm flutter build ios --simulator --debug
     next release raises the lower bound.
   - Each release reviews the changelogs and security advisories of the
     dependencies ([releasing.md](releasing.md)).
-  - CI runs analyze and the tests with the newest versions and after
+  - CI runs analyze and the tests with the versions in `pubspec.lock`,
+    which Dependabot updates every week, and again after
     `flutter pub downgrade`.
 - **Where versions are written.** The policy and the values live in this
   document. The README states only the requirements users need: the lowest
@@ -182,7 +184,7 @@ fvm flutter build ios --simulator --debug
 | Android compileSdk | 36 |
 | Android minSdk | 24 |
 | Android Gradle Plugin | 9.3.1 |
-| Kotlin (packages) | 2.4.20 |
+| Kotlin (packages that use Kotlin) | 2.4.20 |
 | Java (compilation and CI) | 17 |
 | JDK of CI jobs that run Robolectric on new Android | 21 |
 | iOS minimum | 15.0 |
