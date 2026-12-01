@@ -21,7 +21,7 @@ region, also while the app is not running.
 - **The same behavior on both platforms:** `initialTrigger` decides whether
   a device already inside gets an enter event; Android geofences are
   registered again after a restart or an update.
-- **Typed errors:** a missing permission, the system's limit, unavailable
+- **Typed errors:** a missing permission, the limit, unavailable
   geofencing and a timeout are told apart. Every call ends.
 - **Testable:** `package:whereabouts_geofence/testing.dart` replaces the
   system with a fake that registers geofences and sends events in app tests.
@@ -434,9 +434,15 @@ void main() {
 
 - The package includes a privacy manifest (`PrivacyInfo.xcprivacy`). It
   collects no data and does no tracking, so the manifest declares nothing.
-- The geofences and the unhandled events are stored on the device only
-  (iOS: a file in Application Support; Android: shared preferences), and
-  sent nowhere.
+- The geofences and the unhandled events are stored on the device only,
+  and sent nowhere: on iOS in `Library/Application Support/whereabouts_geofence/`,
+  on Android in the shared preferences file `whereabouts_geofence.xml`. Like
+  the rest of the app's data, they are part of iCloud and Android backups.
+  To leave them out, exclude that folder from backup on iOS
+  (`isExcludedFromBackup`) and that file in your Android backup rules
+  (`<exclude domain="sharedpref" path="whereabouts_geofence.xml"/>`). After
+  a restore, the package registers the geofences again when the app starts
+  with the permissions granted.
 - The package determines the device's position only to check exits and to
   swap geofences beyond the system's limit, and keeps it nowhere but in the
   events it delivers.
