@@ -1,4 +1,4 @@
-group = "com.ttechapp.whereabouts"
+group = "com.t_tech_app.whereabouts"
 version = "0.0.1"
 
 buildscript {
@@ -30,7 +30,7 @@ val useGms: Boolean =
     providers.gradleProperty("whereabouts.useGms").orNull?.toBooleanStrict() ?: true
 
 android {
-    namespace = "com.ttechapp.whereabouts"
+    namespace = "com.t_tech_app.whereabouts"
 
     compileSdk = 36
 

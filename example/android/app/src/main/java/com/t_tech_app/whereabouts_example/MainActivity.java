@@ -1,4 +1,4 @@
-package com.ttechapp.whereabouts_example;
+package com.t_tech_app.whereabouts_example;
 
 import io.flutter.embedding.android.FlutterActivity;
 

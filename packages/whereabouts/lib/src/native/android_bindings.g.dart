@@ -38,14 +38,14 @@ import 'package:jni/jni.dart' as jni$_;
 
 const _$jniVersionCheck = jni$_.JniVersionCheck(1, 2);
 
-/// from: `com.ttechapp.whereabouts.WhereaboutsBridge$ResultListener`
+/// from: `com.t_tech_app.whereabouts.WhereaboutsBridge$ResultListener`
 ///
 /// Receives the result of \#current or \#lastKnown, or the
 /// events of a watch (\#startWatch).
 extension type WhereaboutsBridge$ResultListener._(jni$_.JObject _$this)
     implements jni$_.JObject {
   static final _class = jni$_.JClass.forName(
-    r'com/ttechapp/whereabouts/WhereaboutsBridge$ResultListener',
+    r'com/t_tech_app/whereabouts/WhereaboutsBridge$ResultListener',
   );
 
   /// The type which includes information such as the signature of this class.
@@ -111,7 +111,7 @@ extension type WhereaboutsBridge$ResultListener._(jni$_.JObject _$this)
       jni$_.ProtectedJniExtensions.returnResult($i.result, $r);
     });
     implementer.add(
-      r'com.ttechapp.whereabouts.WhereaboutsBridge$ResultListener',
+      r'com.t_tech_app.whereabouts.WhereaboutsBridge$ResultListener',
       $p,
       _$invokePointer,
       [if ($impl.onResult$async) r'onResult(I[DLjava/lang/String;)V'],
@@ -245,10 +245,10 @@ final class $WhereaboutsBridge$ResultListener$Type$
   @jni$_.internal
   @core$_.override
   String get signature =>
-      r'Lcom/ttechapp/whereabouts/WhereaboutsBridge$ResultListener;';
+      r'Lcom/t_tech_app/whereabouts/WhereaboutsBridge$ResultListener;';
 }
 
-/// from: `com.ttechapp.whereabouts.WhereaboutsBridge`
+/// from: `com.t_tech_app.whereabouts.WhereaboutsBridge`
 ///
 /// Location services, called from Dart through JNIgen bindings.
 ///
@@ -259,7 +259,7 @@ final class $WhereaboutsBridge$ResultListener$Type$
 extension type WhereaboutsBridge._(jni$_.JObject _$this)
     implements jni$_.JObject {
   static final _class = jni$_.JClass.forName(
-    r'com/ttechapp/whereabouts/WhereaboutsBridge',
+    r'com/t_tech_app/whereabouts/WhereaboutsBridge',
   );
 
   /// The type which includes information such as the signature of this class.
@@ -292,7 +292,7 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
 
   static final _id_current = _class.staticMethodId(
     r'current',
-    r'(IJJJLcom/ttechapp/whereabouts/WhereaboutsBridge$ResultListener;)V',
+    r'(IJJJLcom/t_tech_app/whereabouts/WhereaboutsBridge$ResultListener;)V',
   );
 
   static final _current =
@@ -325,7 +325,7 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
             )
           >();
 
-  /// from: `static public void current(int accuracy, long timeoutMillis, long maxAgeMillis, long engine, com.ttechapp.whereabouts.WhereaboutsBridge$ResultListener listener)`
+  /// from: `static public void current(int accuracy, long timeoutMillis, long maxAgeMillis, long engine, com.t_tech_app.whereabouts.WhereaboutsBridge$ResultListener listener)`
   ///
   /// Determines a fresh position.
   ///@param accuracy 0 lowest, 1 low, 2 balanced, 3 high, 4 best.
@@ -356,7 +356,7 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
 
   static final _id_lastKnown = _class.staticMethodId(
     r'lastKnown',
-    r'(JLcom/ttechapp/whereabouts/WhereaboutsBridge$ResultListener;)V',
+    r'(JLcom/t_tech_app/whereabouts/WhereaboutsBridge$ResultListener;)V',
   );
 
   static final _lastKnown =
@@ -378,7 +378,7 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
             )
           >();
 
-  /// from: `static public void lastKnown(long engine, com.ttechapp.whereabouts.WhereaboutsBridge$ResultListener listener)`
+  /// from: `static public void lastKnown(long engine, com.t_tech_app.whereabouts.WhereaboutsBridge$ResultListener listener)`
   ///
   /// The last position the device knows.
   ///@param engine the engine of the calling isolate, or -1.
@@ -398,7 +398,7 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
 
   static final _id_startWatch = _class.staticMethodId(
     r'startWatch',
-    r'(JJIDJJJLcom/ttechapp/whereabouts/WhereaboutsBridge$ResultListener;)V',
+    r'(JJIDJJJLcom/t_tech_app/whereabouts/WhereaboutsBridge$ResultListener;)V',
   );
 
   static final _startWatch =
@@ -437,7 +437,7 @@ extension type WhereaboutsBridge._(jni$_.JObject _$this)
             )
           >();
 
-  /// from: `static public void startWatch(long id, long engine, int accuracy, double distanceFilter, long intervalMillis, long minUpdateIntervalMillis, long maxUpdateDelayMillis, com.ttechapp.whereabouts.WhereaboutsBridge$ResultListener listener)`
+  /// from: `static public void startWatch(long id, long engine, int accuracy, double distanceFilter, long intervalMillis, long minUpdateIntervalMillis, long maxUpdateDelayMillis, com.t_tech_app.whereabouts.WhereaboutsBridge$ResultListener listener)`
   ///
   /// Starts position updates for watch {@code id} of {@code engine}: events go to
   /// {@code listener} until \#stopWatch, or until an event that ends the watch. Each
@@ -603,5 +603,5 @@ final class $WhereaboutsBridge$Type$ extends jni$_.JType<WhereaboutsBridge> {
 
   @jni$_.internal
   @core$_.override
-  String get signature => r'Lcom/ttechapp/whereabouts/WhereaboutsBridge;';
+  String get signature => r'Lcom/t_tech_app/whereabouts/WhereaboutsBridge;';
 }

@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.ttechapp.whereabouts_example"
+    namespace = "com.t_tech_app.whereabouts_example"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -15,7 +15,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.ttechapp.whereabouts_example"
+        applicationId = "com.t_tech_app.whereabouts_example"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

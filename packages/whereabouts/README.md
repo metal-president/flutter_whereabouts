@@ -11,7 +11,7 @@ Location for Flutter apps on iOS, Android and the web, built on FFI and JNI
 - **Testable:** `package:whereabouts/testing.dart` replaces the platform
   with a fake in app tests.
 
-> **Status:** 0.1.x. Breaking changes come with a new minor version (0.2.0).
+> **Status:** 0.3.x. Breaking changes come with a new minor version (0.4.0).
 
 ## Platform support
 

@@ -1,4 +1,4 @@
-package com.ttechapp.whereabouts;
+package com.t_tech_app.whereabouts;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;

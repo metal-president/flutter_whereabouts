@@ -1,4 +1,4 @@
-package com.ttechapp.whereabouts;
+package com.t_tech_app.whereabouts;
 
 import android.Manifest;
 import android.content.Context;
