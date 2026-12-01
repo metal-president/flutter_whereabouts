@@ -15,13 +15,13 @@ Location for Flutter apps on iOS, Android and the web, built on FFI and JNI
 
 ## Platform support
 
-**Requirements:** Flutter 3.50+ (Dart 3.14+), iOS 15.0+, Android 7.0
-(API 24)+. On the web, pages must be served over HTTPS (or from localhost).
+**Requirements:** Flutter 3.50+, iOS 15.0+, Android 7.0 (API 24)+. On the
+web, pages must be served over HTTPS (or from localhost).
 
 | | iOS | Android | Web |
 | --- | --- | --- | --- |
 | Minimum version | iOS 15.0 | Android 7.0 (API 24) | Browsers with the Geolocation API |
-| Build | Swift Package Manager or CocoaPods | compileSdk 36 | |
+| Build | Swift Package Manager or CocoaPods | | |
 | Location source | Core Location | Google Play services (default) or the platform `LocationManager` | Geolocation API |
 | `current` | ✓ | ✓ | ✓ |
 | `lastKnown` | ✓ | ✓ | |

@@ -30,8 +30,7 @@ jobs:
           persist-credentials: false
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
-          flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
-          channel: ${{ matrix.channel }}
+          flutter-version-file: .fvmrc
           cache: true
       - run: flutter --version
       - run: flutter pub get
@@ -108,8 +107,7 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: env.CODE == 'true'
         with:
-          flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
-          channel: ${{ matrix.channel }}
+          flutter-version-file: .fvmrc
           cache: true
       - run: flutter build apk --debug -Pwhereabouts.useGms=${{ matrix.gms }}
         if: env.CODE == 'true'
@@ -145,8 +143,7 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: env.CODE == 'true'
         with:
-          flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
-          channel: ${{ matrix.channel }}
+          flutter-version-file: .fvmrc
           cache: true
       - run: flutter build apk --config-only
         if: env.CODE == 'true'
@@ -185,8 +182,7 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: env.CODE == 'true'
         with:
-          flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
-          channel: ${{ matrix.channel }}
+          flutter-version-file: .fvmrc
           cache: true
       - run: flutter pub get
         if: env.CODE == 'true'
@@ -226,8 +222,7 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: env.CODE == 'true'
         with:
-          flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
-          channel: ${{ matrix.channel }}
+          flutter-version-file: .fvmrc
           cache: true
       - run: flutter build apk --config-only
         if: env.CODE == 'true'
@@ -264,8 +259,7 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: env.CODE == 'true'
         with:
-          flutter-version-file: ${{ matrix.channel == 'stable' && '.fvmrc' || '' }}
-          channel: ${{ matrix.channel }}
+          flutter-version-file: .fvmrc
           cache: true
       - run: xcodebuild -version
         if: env.CODE == 'true'
