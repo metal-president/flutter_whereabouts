@@ -6,6 +6,7 @@ environment:
 
 workspace:
   - packages/whereabouts
+  - packages/whereabouts_geocoding
   - example
 
 dev_dependencies:

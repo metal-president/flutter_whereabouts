@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:whereabouts/whereabouts.dart';
 
+import 'geocoding_section.dart';
+
 // The example does not ask for the location permission itself. Grant it in
 // the system settings, or from the command line:
 //   iOS simulator:    xcrun simctl privacy booted grant location com.t-tech-app.whereaboutsExample
@@ -178,6 +180,8 @@ class _LocationPageState extends State<LocationPage> {
                   child: const Text('Stop watching'),
                 ),
           for (final e in _events) Text(e, key: ValueKey(e)),
+          const Divider(height: 32),
+          const GeocodingSection(),
         ],
       ),
     );

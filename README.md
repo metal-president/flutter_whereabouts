@@ -5,6 +5,7 @@ Location for Flutter apps on iOS, Android and the web, built on FFI and JNI.
 | Package | Description | Platforms |
 | --- | --- | --- |
 | [`whereabouts`](packages/whereabouts) | Current position, position updates and distance calculations. | iOS, Android, web |
+| [`whereabouts_geocoding`](packages/whereabouts_geocoding) | Forward and reverse geocoding, with a replaceable provider. | iOS, Android, web (with a provider) |
 
 This repository is a [Dart pub workspace](https://dart.dev/tools/pub/workspaces).
 
