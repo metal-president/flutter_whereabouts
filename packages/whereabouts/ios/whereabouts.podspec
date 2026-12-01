@@ -4,7 +4,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'whereabouts'
-  s.version          = '0.1.1'
+  s.version          = '0.3.0'
   s.summary          = 'Location for Flutter apps on iOS, Android and the web.'
   s.description      = <<-DESC
 Location for Flutter apps on iOS, Android and the web, built on FFI and JNI.
