@@ -102,7 +102,7 @@ Future<void> _ios(Uri root, Uri dir, String name) async {
 
 Future<void> _android(Uri root, Uri dir, String name) async {
   final javaDir = Directory.fromUri(
-    dir.resolve('android/src/main/java/com/ttechapp/$name/'),
+    dir.resolve('android/src/main/java/com/t_tech_app/$name/'),
   );
   if (!javaDir.existsSync()) return;
   final classes = javaDir
@@ -111,7 +111,7 @@ Future<void> _android(Uri root, Uri dir, String name) async {
       .where((f) => f.path.endsWith('Bridge.java'))
       .map(
         (f) =>
-            'com.ttechapp.$name.${f.uri.pathSegments.last.replaceAll('.java', '')}',
+            'com.t_tech_app.$name.${f.uri.pathSegments.last.replaceAll('.java', '')}',
       )
       .toList();
   if (classes.isEmpty) return;

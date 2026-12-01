@@ -36,7 +36,7 @@ flutter:
   plugin:
     platforms:
       android:
-        package: com.ttechapp.whereabouts
+        package: com.t_tech_app.whereabouts
         pluginClass: WhereaboutsPlugin
       ios:
         pluginClass: WhereaboutsPlugin

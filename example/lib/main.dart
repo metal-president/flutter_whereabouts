@@ -5,8 +5,8 @@ import 'package:whereabouts/whereabouts.dart';
 
 // The example does not ask for the location permission itself. Grant it in
 // the system settings, or from the command line:
-//   iOS simulator:    xcrun simctl privacy booted grant location com.ttechapp.whereaboutsExample
-//   Android emulator: adb shell pm grant com.ttechapp.whereabouts_example android.permission.ACCESS_FINE_LOCATION
+//   iOS simulator:    xcrun simctl privacy booted grant location com.t-tech-app.whereaboutsExample
+//   Android emulator: adb shell pm grant com.t_tech_app.whereabouts_example android.permission.ACCESS_FINE_LOCATION
 
 void main() {
   runApp(const ExampleApp());
