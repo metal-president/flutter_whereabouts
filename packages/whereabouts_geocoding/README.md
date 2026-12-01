@@ -21,13 +21,12 @@ your own service, your app plugs in a provider.
 
 ## Platform support
 
-**Requirements:** Flutter 3.50+ (Dart 3.14+), iOS 15.0+, Android 7.0
-(API 24)+.
+**Requirements:** Flutter 3.50+, iOS 15.0+, Android 7.0 (API 24)+.
 
 | | iOS | Android | Web |
 | --- | --- | --- | --- |
 | Minimum version | iOS 15.0 | Android 7.0 (API 24) | |
-| Build | Swift Package Manager or CocoaPods | compileSdk 36 | |
+| Build | Swift Package Manager or CocoaPods | | |
 | Geocoder | MapKit (iOS 26+), Core Location (earlier) | `android.location.Geocoder` | Your `GeocodingProvider` |
 | `reverse`, `forward` | ✓ | ✓ (devices with a geocoder) | With a provider |
 

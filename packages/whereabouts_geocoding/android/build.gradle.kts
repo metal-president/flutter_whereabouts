@@ -1,5 +1,5 @@
 group = "com.t_tech_app.whereabouts_geocoding"
-version = "0.0.1"
+version = "0.1.0"
 
 buildscript {
     repositories {
