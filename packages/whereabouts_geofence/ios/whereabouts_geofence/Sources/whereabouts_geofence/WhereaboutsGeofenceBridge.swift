@@ -1,0 +1,1210 @@
+import CoreLocation
+import Foundation
+import UIKit
+
+/// `Dart_PostCObject` (`NativeApi.postCObject` in Dart): posts a message to a
+/// Dart port from any thread. A post to a closed port is dropped, so a message
+/// for an isolate that is gone (after a hot restart) never reaches it.
+public typealias DartPost = @convention(c) (Int64, UnsafeMutableRawPointer?) -> Int8
+
+/// Bytes allocated for a `Dart_CObject`: more than the struct takes on a
+/// 64-bit platform.
+let dartCObjectSize = 64
+
+/// Result codes of a request.
+enum ResultCode: Int {
+  case ok = 0
+  case permissionMissing = 1
+  case unavailable = 2
+  case limit = 3
+  case timeout = 4
+  case failed = 5
+}
+
+/// A Dart port. Each message is the UTF-8 bytes of a JSON object.
+struct DartPort {
+  let port: Int64
+  let post: DartPost
+
+  /// Sends a request result: `code` (`ResultCode`) and the other fields of
+  /// [fields].
+  func result(_ code: ResultCode, _ fields: [String: Any] = [:]) {
+    var object = fields
+    object["code"] = code.rawValue
+    send(object)
+  }
+
+  /// Posts [object] as JSON.
+  func send(_ object: [String: Any]) {
+    // JSONSerialization raises an Objective-C exception (which Swift cannot
+    // catch) for values it cannot encode, so check first.
+    let data =
+      JSONSerialization.isValidJSONObject(object)
+      ? (try? JSONSerialization.data(withJSONObject: object)) : nil
+    var bytes = [UInt8](data ?? Data(#"{"code":5,"message":"Encoding failed."}"#.utf8))
+    bytes.withUnsafeMutableBytes { buffer in
+      // A Dart_CObject of type Dart_CObject_kTypedData (7) holding
+      // Dart_TypedData_kUint8 (2) values; Dart copies it before
+      // Dart_PostCObject returns. The header of the Dart SDK is not visible
+      // here, so the struct is laid out by hand for the 64-bit ABI: type
+      // (int32) at 0, then the value union at 8, whose as_typed_data holds
+      // type (int32) at 8, length (intptr_t, in elements) at 16 and values
+      // (pointer) at 24. All of the allocation is zeroed, so nothing past the
+      // fields used is left undefined.
+      withUnsafeTemporaryAllocation(byteCount: dartCObjectSize, alignment: 8) { object in
+        let base = object.baseAddress!
+        base.initializeMemory(as: UInt8.self, repeating: 0, count: dartCObjectSize)
+        base.storeBytes(of: Int32(7), as: Int32.self)
+        base.storeBytes(of: Int32(2), toByteOffset: 8, as: Int32.self)
+        base.storeBytes(of: buffer.count, toByteOffset: 16, as: Int.self)
+        base.storeBytes(of: buffer.baseAddress, toByteOffset: 24, as: UnsafeMutableRawPointer?.self)
+        _ = post(port, base)
+      }
+    }
+  }
+}
+
+/// Geofencing with Core Location region monitoring, called from Dart through
+/// FFIgen bindings.
+///
+/// Every request ends with exactly one result, posted to the port it names
+/// (`port`, posted with `post`), at the latest after 10 seconds. Requests and
+/// events are handled on `GeofenceThread`. Only the authorization status is
+/// read; no authorization is ever requested, and the "always" request APIs
+/// are not referenced.
+///
+/// Events are kept in a file until Dart acknowledges them, and go to one
+/// receiver at a time: a receiver of an app isolate if there is one, else
+/// the background isolate, which this bridge starts (through the plugin) when
+/// a handler is stored.
+@objc(WhereaboutsGeofenceBridge)
+public final class WhereaboutsGeofenceBridge: NSObject {
+  /// Starts the background isolate with the dispatcher's callback handle, on
+  /// the main thread; returns false if it could not start. Set by the plugin.
+  public static var startBackground: ((Int64) -> Bool)?
+
+  /// Ends the background isolate, on the main thread. Set by the plugin.
+  public static var stopBackground: (() -> Void)?
+
+  /// What geofencing can do: `capabilities` with `unavailableReason`,
+  /// `maxGeofences`, `maxRadius`, `supportsDwell` and
+  /// `requiresBackgroundPermission`.
+  @objc public static func capabilities(_ port: Int64, post: DartPost) {
+    let done = DartPort(port: port, post: post)
+    GeofenceThread.shared.run { GeofenceService.shared.capabilities(done) }
+  }
+
+  /// Registers the geofences of the JSON array [json] (`id`, `latitude`,
+  /// `longitude`, `radius`, `enter`, `exit`, `initialTrigger`), replacing
+  /// those with the same ids. All or none.
+  @objc public static func add(_ json: String, port: Int64, post: DartPost) {
+    let done = DartPort(port: port, post: post)
+    GeofenceThread.shared.run { GeofenceService.shared.add(json, done) }
+  }
+
+  /// Removes the geofences whose ids are in the JSON array [json].
+  @objc public static func remove(_ json: String, port: Int64, post: DartPost) {
+    let done = DartPort(port: port, post: post)
+    GeofenceThread.shared.run { GeofenceService.shared.remove(json, done) }
+  }
+
+  /// Removes every geofence of this package.
+  @objc public static func removeAll(_ port: Int64, post: DartPost) {
+    let done = DartPort(port: port, post: post)
+    GeofenceThread.shared.run { GeofenceService.shared.removeAll(done) }
+  }
+
+  /// Sets the rotation mode (`nearest`, `newest` or `none`) and chooses the
+  /// monitored geofences again. `none` with more geofences than iOS allows
+  /// fails with code 3, and the mode stays.
+  @objc public static func setRotation(_ mode: String, port: Int64, post: DartPost) {
+    let done = DartPort(port: port, post: post)
+    GeofenceThread.shared.run { GeofenceService.shared.setRotation(mode, done) }
+  }
+
+  /// The rotation mode: `rotation`.
+  @objc public static func rotation(_ port: Int64, post: DartPost) {
+    let done = DartPort(port: port, post: post)
+    GeofenceThread.shared.run { GeofenceService.shared.rotation(done) }
+  }
+
+  /// The registered geofences: `geofences`, in the format of `add`.
+  @objc public static func registered(_ port: Int64, post: DartPost) {
+    let done = DartPort(port: port, post: post)
+    GeofenceThread.shared.run { GeofenceService.shared.registered(done) }
+  }
+
+  /// Sends events to `port` until `stopReceiving(receiver)` or
+  /// `detach(engine)`. Each message is an event: `seq`, `id`, `transition`
+  /// (`enter` or `exit`), `timestamp` (milliseconds since 1970) and an
+  /// optional `location` (`latitude`, `longitude`, `accuracy`, `timestamp`).
+  ///
+  /// - Parameters:
+  ///   - receiver: a number the caller chose for this receiver.
+  ///   - engine: the engine of the calling isolate
+  ///     (`PlatformDispatcher.engineId`), or -1.
+  ///   - headless: whether the caller is the background isolate.
+  @objc public static func startReceiving(
+    _ receiver: Int, engine: Int, headless: Bool, port: Int64, post: DartPost
+  ) {
+    let target = DartPort(port: port, post: post)
+    GeofenceThread.shared.run {
+      GeofenceService.shared.startReceiving(
+        receiver, engine: engine, headless: headless, port: target)
+    }
+  }
+
+  /// Stops sending events to [receiver]; the events it has not acknowledged
+  /// go to another receiver.
+  @objc public static func stopReceiving(_ receiver: Int) {
+    GeofenceThread.shared.run { GeofenceService.shared.stopReceiving(receiver) }
+  }
+
+  /// Forgets the event [seq]: Dart has handled it.
+  @objc public static func acknowledge(_ seq: Int) {
+    GeofenceThread.shared.run { GeofenceService.shared.acknowledge(seq) }
+  }
+
+  /// Stores the callback handles of the Dart dispatcher and handler; 0 and 0
+  /// clear them.
+  @objc public static func storeHandles(_ dispatcher: Int64, handler: Int64) {
+    GeofenceThread.shared.run {
+      GeofenceService.shared.storeHandles(dispatcher: dispatcher, handler: handler)
+    }
+  }
+
+  /// The stored handler's callback handle, or 0.
+  @objc public static func handlerHandle() -> Int64 {
+    var handle: Int64 = 0
+    GeofenceThread.shared.sync { handle = GeofenceService.shared.handlerHandle }
+    return handle
+  }
+
+  /// Drops the receivers of [engine]: the isolate behind them is gone (the
+  /// engine went away, or a hot restart replaced the isolate). Their events
+  /// go to another receiver.
+  @objc public static func detach(_ engine: Int) {
+    GeofenceThread.shared.sync { GeofenceService.shared.detach(engine: engine) }
+  }
+
+  /// Called when the app has finished launching, also when iOS launches it in
+  /// the background for a region event: sets up the delegate that receives
+  /// the events, and delivers the events kept from before. In the
+  /// foreground, the app's isolate gets a few seconds to start receiving
+  /// before the background isolate is started for them.
+  @objc public static func launch(_ inBackground: Bool) {
+    GeofenceThread.shared.run { GeofenceService.shared.launch(inBackground: inBackground) }
+  }
+}
+
+/// The thread with a run loop on which the location manager lives and its
+/// delegate is called.
+final class GeofenceThread: Thread {
+  static let shared: GeofenceThread = {
+    let thread = GeofenceThread()
+    thread.name = "whereabouts.geofence"
+    thread.qualityOfService = .userInitiated
+    thread.start()
+    thread.ready.wait()
+    return thread
+  }()
+
+  private let ready = DispatchSemaphore(value: 0)
+  private var runLoop: CFRunLoop?
+
+  override func main() {
+    runLoop = CFRunLoopGetCurrent()
+    // A port keeps the run loop running while nothing else is scheduled.
+    RunLoop.current.add(NSMachPort(), forMode: .default)
+    ready.signal()
+    while true {
+      autoreleasepool { _ = RunLoop.current.run(mode: .default, before: .distantFuture) }
+    }
+  }
+
+  /// Runs [block] on this thread.
+  func run(_ block: @escaping () -> Void) {
+    guard let runLoop else { return }
+    CFRunLoopPerformBlock(runLoop, CFRunLoopMode.defaultMode.rawValue, block)
+    CFRunLoopWakeUp(runLoop)
+  }
+
+  /// Runs [block] on this thread and waits for it. This thread never waits
+  /// for another one, so this cannot deadlock.
+  func sync(_ block: @escaping () -> Void) {
+    if Thread.current === self {
+      block()
+      return
+    }
+    let done = DispatchSemaphore(value: 0)
+    run {
+      block()
+      done.signal()
+    }
+    done.wait()
+  }
+
+  /// Runs [block] on this thread after [seconds].
+  func after(_ seconds: TimeInterval, _ block: @escaping () -> Void) -> Timer {
+    let timer = Timer(timeInterval: seconds, repeats: false) { _ in block() }
+    run { RunLoop.current.add(timer, forMode: .default) }
+    return timer
+  }
+}
+
+/// A geofence as stored and as exchanged with Dart.
+struct GeofenceSpec {
+  let id: String
+  let latitude: Double
+  let longitude: Double
+  let radius: Double
+  let enter: Bool
+  let exit: Bool
+  let initialTrigger: Bool
+  /// The exit check: whether exits are checked, the margin in meters, how
+  /// long a precise position is waited for, and whether an exit is reported
+  /// when none comes.
+  let checkExit: Bool
+  let checkMargin: Double
+  let checkTimeout: TimeInterval
+  let reportIfUnknown: Bool
+  /// When it was added, for the order of the geofences.
+  var order: Int
+
+  init?(_ v: [String: Any]) {
+    guard let id = v["id"] as? String, !id.isEmpty, id.count <= 100,
+      !id.hasPrefix(Rotation.reservedPrefix),
+      let latitude = (v["latitude"] as? NSNumber)?.doubleValue,
+      let longitude = (v["longitude"] as? NSNumber)?.doubleValue,
+      let radius = (v["radius"] as? NSNumber)?.doubleValue,
+      CLLocationCoordinate2DIsValid(CLLocationCoordinate2D(latitude: latitude, longitude: longitude)),
+      radius > 0, radius.isFinite
+    else { return nil }
+    self.id = id
+    self.latitude = latitude
+    self.longitude = longitude
+    self.radius = radius
+    enter = v["enter"] as? Bool ?? false
+    exit = v["exit"] as? Bool ?? false
+    initialTrigger = v["initialTrigger"] as? Bool ?? false
+    let check = v["exitCheck"] as? [String: Any]
+    checkExit = check != nil
+    let margin = (check?["margin"] as? NSNumber)?.doubleValue ?? 0
+    checkMargin = margin.isFinite ? min(max(margin, 0), 1000) : 0
+    let millis = (check?["timeoutMillis"] as? NSNumber)?.doubleValue ?? 20_000
+    checkTimeout = min(max(millis.isFinite ? millis : 20_000, 5_000), 25_000) / 1000
+    reportIfUnknown = check?["reportIfUnknown"] as? Bool ?? true
+    order = (v["order"] as? NSNumber)?.intValue ?? 0
+  }
+
+  var json: [String: Any] {
+    [
+      "id": id, "latitude": latitude, "longitude": longitude, "radius": radius,
+      "enter": enter, "exit": exit, "initialTrigger": initialTrigger, "dwellMillis": -1,
+      "exitCheck": checkExit
+        ? [
+          "margin": checkMargin, "timeoutMillis": Int(checkTimeout * 1000),
+          "reportIfUnknown": reportIfUnknown,
+        ] as [String: Any] : NSNull(),
+      "order": order,
+    ]
+  }
+
+  var region: CLCircularRegion {
+    let region = CLCircularRegion(
+      center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+      radius: radius, identifier: GeofenceService.prefix + id)
+    region.notifyOnEntry = enter
+    region.notifyOnExit = exit
+    return region
+  }
+
+  /// The distance from [location] to the border; negative inside.
+  func edge(_ location: CLLocation) -> Double {
+    location.distance(from: CLLocation(latitude: latitude, longitude: longitude)) - radius
+  }
+}
+
+/// Chooses which geofences iOS monitors when there are more than it allows,
+/// by the app's rotation mode: `nearest`, the ones nearest to the device,
+/// plus a boundary region around the device that reaches the nearest geofence
+/// left out (leaving the boundary is the cue to choose again, so a geofence
+/// left out cannot be entered unnoticed); `newest`, the ones added last;
+/// `none`, no rotation (adding too many fails).
+enum Rotation {
+  static let nearest = "nearest"
+  static let newest = "newest"
+  static let none = "none"
+  static let modes: Set<String> = [nearest, newest, none]
+
+  /// The identifier of the boundary region.
+  static let boundaryId = "whereabouts_geofence:boundary"
+
+  /// Geofence ids starting with this are reserved for the package.
+  static let reservedPrefix = "whereabouts_geofence:"
+
+  /// The smallest boundary radius in meters: smaller regions trigger badly.
+  static let minBoundary: Double = 100
+
+  /// The largest boundary radius in meters.
+  static let maxBoundary: Double = 100_000
+
+  /// The ids to monitor and the boundary region (nil when every geofence
+  /// fits, for other modes than `nearest`, or when no position is known: then
+  /// the first ones in [all] are chosen). [all] is in the order of adding.
+  static func select(
+    _ all: [GeofenceSpec], available: Int, position: CLLocation?, mode: String
+  ) -> (ids: [String], boundary: CLCircularRegion?) {
+    if all.count <= available { return (all.map(\.id), nil) }
+    if mode == newest { return (all.suffix(max(available, 0)).map(\.id), nil) }
+    if mode != nearest { return (all.prefix(max(available, 0)).map(\.id), nil) }
+    // One region is kept for the boundary.
+    let slots = max(available - 1, 0)
+    guard let position else { return (all.prefix(slots).map(\.id), nil) }
+    let order = all.map { ($0, $0.edge(position)) }.sorted { $0.1 < $1.1 }
+    let radius = min(max(order[slots].1, minBoundary), maxBoundary)
+    let boundary = CLCircularRegion(
+      center: position.coordinate, radius: radius, identifier: boundaryId)
+    boundary.notifyOnEntry = false
+    boundary.notifyOnExit = true
+    return (order.prefix(slots).map(\.0.id), boundary)
+  }
+}
+
+/// One fresh position from `requestLocation()`, or nil after [timeout].
+/// Used on `GeofenceThread`.
+final class OneShot: NSObject, CLLocationManagerDelegate {
+  private let manager = CLLocationManager()
+  private var done: ((CLLocation?) -> Void)?
+  private var timer: Timer?
+  private static var running: [OneShot] = []
+
+  static func request(
+    accuracy: CLLocationAccuracy, timeout: TimeInterval, _ done: @escaping (CLLocation?) -> Void
+  ) {
+    let shot = OneShot()
+    shot.done = done
+    running.append(shot)
+    shot.manager.delegate = shot
+    shot.manager.desiredAccuracy = accuracy
+    shot.timer = GeofenceThread.shared.after(timeout) { [weak shot] in shot?.finish(nil) }
+    shot.manager.requestLocation()
+  }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    finish(locations.last(where: { $0.horizontalAccuracy >= 0 }))
+  }
+
+  func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    // kCLErrorLocationUnknown: Core Location keeps trying until the timeout.
+    if (error as? CLError)?.code == .locationUnknown { return }
+    finish(nil)
+  }
+
+  private func finish(_ location: CLLocation?) {
+    guard let done else { return }
+    self.done = nil
+    timer?.invalidate()
+    manager.delegate = nil
+    OneShot.running.removeAll { $0 === self }
+    done(location)
+  }
+}
+
+/// Background time from iOS while a check runs after an event: iOS gives an
+/// app launched for a region event only a few seconds otherwise. Uses
+/// UIApplication on the main thread only.
+final class BackgroundTime {
+  private var task = UIBackgroundTaskIdentifier.invalid
+
+  init() {
+    DispatchQueue.main.async {
+      self.task = UIApplication.shared.beginBackgroundTask(withName: "whereabouts_geofence") {
+        self.endNow()
+      }
+    }
+  }
+
+  /// Gives the time back; later calls do nothing.
+  func end() {
+    DispatchQueue.main.async { self.endNow() }
+  }
+
+  private func endNow() {
+    guard task != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(task)
+    task = .invalid
+  }
+}
+
+/// The state kept across launches, in a JSON file in Application Support:
+/// the geofences, the events not yet acknowledged and the callback handles.
+final class GeofenceStore {
+  static let maxEvents = 100
+
+  var geofences: [String: GeofenceSpec] = [:]
+  var events: [[String: Any]] = []
+  var nextSeq = 1
+  var nextOrder = 1
+  /// The rotation mode.
+  var rotation = Rotation.nearest
+  /// The geofences whose exit the check did not confirm: the device counts as
+  /// inside, so the next enter is not reported.
+  var heldExits: Set<String> = []
+  var dispatcher: Int64 = 0
+  var handler: Int64 = 0
+
+  /// The file exists but could not be read (before the first unlock after a
+  /// restart): it is not overwritten until it can be.
+  private(set) var unreadable = false
+
+  /// A new event number. Numbers follow the clock, so they never repeat
+  /// numbers kept in a file that could not be read at the time.
+  func takeSeq() -> Int {
+    let seq = max(nextSeq, Int(Date().timeIntervalSince1970 * 1000))
+    nextSeq = seq + 1
+    return seq
+  }
+
+  private let url: URL? = {
+    guard
+      let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        .first
+    else { return nil }
+    return dir.appendingPathComponent("whereabouts_geofence", isDirectory: true)
+      .appendingPathComponent("state.json")
+  }()
+
+  init() { load() }
+
+  private func load() {
+    guard let url else { return }
+    guard FileManager.default.fileExists(atPath: url.path) else {
+      unreadable = false
+      return
+    }
+    guard let data = try? Data(contentsOf: url),
+      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else {
+      unreadable = true
+      return
+    }
+    unreadable = false
+    var stored: [String: GeofenceSpec] = [:]
+    for item in object["geofences"] as? [[String: Any]] ?? [] {
+      if let spec = GeofenceSpec(item) { stored[spec.id] = spec }
+    }
+    // Merged with what came while the file could not be read.
+    geofences = stored.merging(geofences) { _, new in new }
+    events = (object["events"] as? [[String: Any]] ?? []) + events
+    nextSeq = max(nextSeq, (object["nextSeq"] as? NSNumber)?.intValue ?? 1)
+    nextOrder = max(nextOrder, (object["nextOrder"] as? NSNumber)?.intValue ?? 1)
+    heldExits.formUnion(object["heldExits"] as? [String] ?? [])
+    if let mode = object["rotation"] as? String, Rotation.modes.contains(mode) {
+      rotation = mode
+    }
+    if dispatcher == 0 {
+      dispatcher = (object["dispatcher"] as? NSNumber)?.int64Value ?? 0
+      handler = (object["handler"] as? NSNumber)?.int64Value ?? 0
+    }
+  }
+
+  func save() {
+    guard let url else { return }
+    if unreadable {
+      load()
+      if unreadable { return }
+    }
+    if events.count > GeofenceStore.maxEvents {
+      events.removeFirst(events.count - GeofenceStore.maxEvents)
+    }
+    let object: [String: Any] = [
+      "geofences": geofences.values.map(\.json), "events": events, "nextSeq": nextSeq,
+      "nextOrder": nextOrder, "rotation": rotation, "heldExits": Array(heldExits),
+      "dispatcher": NSNumber(value: dispatcher), "handler": NSNumber(value: handler),
+    ]
+    guard JSONSerialization.isValidJSONObject(object),
+      let data = try? JSONSerialization.data(withJSONObject: object)
+    else { return }
+    try? FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    // Readable after the first unlock, so that events in the background can
+    // be kept.
+    try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+}
+
+/// A receiver of events: a Dart port of an isolate.
+struct Receiver {
+  let id: Int
+  let engine: Int
+  let headless: Bool
+  let port: DartPort
+  let order: Int
+}
+
+/// An `add` waiting for Core Location to start monitoring its regions.
+final class PendingAdd {
+  var waiting: Set<String>
+  let specs: [GeofenceSpec]
+  let previous: [String: GeofenceSpec]
+  let done: DartPort
+  var timer: Timer?
+
+  init(specs: [GeofenceSpec], previous: [String: GeofenceSpec], waiting: Set<String>, done: DartPort)
+  {
+    self.specs = specs
+    self.previous = previous
+    self.waiting = waiting
+    self.done = done
+  }
+}
+
+/// The geofencing state. Used on `GeofenceThread` only.
+///
+/// The stored geofences are the truth; `sync` brings the regions iOS monitors
+/// in line with them. With more geofences than iOS allows, the nearest ones
+/// are monitored, plus a boundary region (see `Rotation`); leaving the
+/// boundary chooses again.
+final class GeofenceService: NSObject, CLLocationManagerDelegate {
+  static let shared = GeofenceService()
+
+  /// Starts the identifiers of this package's geofence regions; other regions
+  /// of the app are left alone.
+  static let prefix = "whereabouts_geofence."
+
+  /// The region limit of iOS for an app.
+  static let maxRegions = 20
+
+  /// How many geofences the package keeps.
+  static let maxGeofences = 1000
+
+  /// How long a request waits for Core Location.
+  static let timeout: TimeInterval = 10
+
+  /// How long the background isolate may run.
+  static let backgroundLifetime: TimeInterval = 25
+
+  private let store = GeofenceStore()
+  private var manager: CLLocationManager?
+  /// The geofences this package has iOS monitor, by id.
+  private var monitored: Set<String> = []
+  private var hasBoundary = false
+  /// Where the device was when the geofences were last chosen: the center of
+  /// the boundary. Used when no newer position is known.
+  private var lastCenter: CLLocation?
+  /// Whether the state of the boundary just started is still to be checked:
+  /// a device already outside it (the position was out of date) chooses
+  /// again at once, since iOS reports no exit then.
+  private var boundaryCheck = false
+  private var receivers: [Int: Receiver] = [:]
+  private var nextOrder = 0
+  /// Events sent to a receiver and not yet acknowledged: seq to receiver.
+  private var inflight: [Int: Int] = [:]
+  private var pendingAdds: [PendingAdd] = []
+  /// Regions whose state is asked for once they are monitored: added with
+  /// `initialTrigger`, or chosen by the rotation.
+  private var pendingInitial: Set<String> = []
+  /// When an initial state reported an enter, by id: an enter event for the
+  /// same transition right after it is not reported again.
+  private var initialEnter: [String: Date] = [:]
+  private var backgroundRunning = false
+  private var backgroundTimer: Timer?
+
+  var handlerHandle: Int64 { store.handler }
+
+  /// Creates the location manager on first use, stops the regions of
+  /// geofences no longer stored, and brings the rest in line.
+  @discardableResult
+  private func ensureManager() -> CLLocationManager {
+    if let manager { return manager }
+    let manager = CLLocationManager()
+    self.manager = manager
+    manager.delegate = self
+    for region in manager.monitoredRegions {
+      if region.identifier == Rotation.boundaryId {
+        hasBoundary = true
+        if let circle = region as? CLCircularRegion {
+          lastCenter = CLLocation(
+            latitude: circle.center.latitude, longitude: circle.center.longitude)
+        }
+      } else if let id = ourId(region) {
+        monitored.insert(id)
+      }
+    }
+    // Without the stored geofences (the file cannot be read before the first
+    // unlock), every region is left as it is.
+    if store.unreadable { return manager }
+    for id in monitored where store.geofences[id] == nil {
+      stop(id)
+    }
+    // Geofences that are missing are monitored again without an initial
+    // state: nothing is known about what happened meanwhile.
+    sync(position: manager.location, fresh: [], quiet: true)
+    return manager
+  }
+
+  /// The regions iOS can monitor for this package: the limit minus the
+  /// regions of other packages of the app.
+  private var available: Int {
+    let others = (manager?.monitoredRegions ?? []).filter {
+      $0.identifier != Rotation.boundaryId && ourId($0) == nil
+    }
+    return max(GeofenceService.maxRegions - others.count, 0)
+  }
+
+  /// Monitors the geofences that `Rotation` chooses and stops the others.
+  ///
+  /// - Parameters:
+  ///   - fresh: ids started again even if monitored, with their own
+  ///     `initialTrigger`: geofences the app has just added.
+  ///   - quiet: whether other geofences started now get no initial state.
+  ///     When false (rotation), a device already inside gets an enter event:
+  ///     it entered after leaving the boundary.
+  /// - Returns: the ids of [fresh] that were started.
+  @discardableResult
+  private func sync(position: CLLocation?, fresh: Set<String>, quiet: Bool) -> Set<String> {
+    guard let manager else { return [] }
+    let nearest = store.rotation == Rotation.nearest
+    let position = nearest ? position ?? lastCenter : nil
+    let all = Array(store.geofences.values).sorted { ($0.order, $0.id) < ($1.order, $1.id) }
+    let (ids, boundary) = Rotation.select(
+      all, available: available, position: position, mode: store.rotation)
+    let chosen = Set(ids)
+    for id in monitored.subtracting(chosen) { stop(id) }
+    var started: Set<String> = []
+    for id in ids {
+      guard let spec = store.geofences[id] else { continue }
+      let isFresh = fresh.contains(id)
+      if !isFresh && monitored.contains(id) { continue }
+      // Chosen now by the nearest rotation: a device inside has entered.
+      let initial = isFresh ? spec.initialTrigger : !quiet && nearest
+      if initial && spec.enter {
+        pendingInitial.insert(id)
+      } else {
+        pendingInitial.remove(id)
+      }
+      manager.startMonitoring(for: spec.region)
+      monitored.insert(id)
+      if isFresh { started.insert(id) }
+    }
+    if let boundary {
+      // Replaces the previous boundary.
+      manager.startMonitoring(for: boundary)
+      hasBoundary = true
+      boundaryCheck = true
+      lastCenter = position
+    } else if hasBoundary {
+      manager.stopMonitoring(for: boundaryRegion())
+      hasBoundary = false
+    }
+    if nearest && boundary == nil && all.count > available && position == nil {
+      // Without a position, the first geofences are monitored until one
+      // comes.
+      OneShot.request(accuracy: kCLLocationAccuracyHundredMeters, timeout: 30) { [weak self] p in
+        if let p { self?.sync(position: p, fresh: [], quiet: false) }
+      }
+    }
+    return started
+  }
+
+  private func stop(_ id: String) {
+    let region = CLCircularRegion(
+      center: CLLocationCoordinate2D(latitude: 0, longitude: 0), radius: 1,
+      identifier: GeofenceService.prefix + id)
+    // Stopping goes by identifier.
+    manager?.stopMonitoring(for: region)
+    monitored.remove(id)
+    pendingInitial.remove(id)
+    // No longer monitored: no exit is held back any more.
+    if store.heldExits.remove(id) != nil { store.save() }
+  }
+
+  private func boundaryRegion() -> CLCircularRegion {
+    CLCircularRegion(
+      center: CLLocationCoordinate2D(latitude: 0, longitude: 0), radius: 1,
+      identifier: Rotation.boundaryId)
+  }
+
+  func launch(inBackground: Bool) {
+    if !store.geofences.isEmpty || !store.events.isEmpty { ensureManager() }
+    if inBackground {
+      deliver()
+    } else {
+      _ = GeofenceThread.shared.after(3) { self.deliver() }
+    }
+  }
+
+  // MARK: Requests
+
+  func capabilities(_ done: DartPort) {
+    let manager = ensureManager()
+    var reason: Any = NSNull()
+    if !CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) {
+      reason = "notSupportedByDevice"
+    } else if !CLLocationManager.locationServicesEnabled() {
+      // Read here, on GeofenceThread, never on the main thread.
+      reason = "serviceDisabled"
+    }
+    let maxRadius = manager.maximumRegionMonitoringDistance
+    done.result(
+      .ok,
+      [
+        "capabilities": [
+          "unavailableReason": reason,
+          "maxGeofences": GeofenceService.maxGeofences,
+          "systemLimit": GeofenceService.maxRegions,
+          "maxRadius": maxRadius > 0 ? maxRadius : NSNull(),
+          "supportsDwell": false,
+          "requiresBackgroundPermission": true,
+        ] as [String: Any]
+      ])
+  }
+
+  func add(_ json: String, _ done: DartPort) {
+    guard let items = parse(json) as? [[String: Any]] else {
+      done.result(.failed, ["message": "Invalid geofences."])
+      return
+    }
+    let specs = items.compactMap(GeofenceSpec.init)
+    guard specs.count == items.count, !specs.isEmpty else {
+      done.result(.failed, ["message": "Invalid geofences."])
+      return
+    }
+    let manager = ensureManager()
+    if !CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) {
+      done.result(
+        .unavailable,
+        ["reason": "notSupportedByDevice", "message": "This device cannot monitor regions."])
+      return
+    }
+    if !CLLocationManager.locationServicesEnabled() {
+      done.result(
+        .unavailable, ["reason": "serviceDisabled", "message": "Location services are off."])
+      return
+    }
+    if manager.authorizationStatus != .authorizedAlways {
+      done.result(
+        .permissionMissing,
+        ["missing": "always", "message": "Region monitoring needs the Always authorization."])
+      return
+    }
+    if manager.accuracyAuthorization == .reducedAccuracy {
+      done.result(
+        .permissionMissing,
+        ["missing": "precise", "message": "Region monitoring needs precise location."])
+      return
+    }
+    let maxRadius = manager.maximumRegionMonitoringDistance
+    if maxRadius > 0, let large = specs.first(where: { $0.radius > maxRadius }) {
+      done.result(
+        .failed,
+        ["message": "The radius of \"\(large.id)\" is over the limit of \(maxRadius) m."])
+      return
+    }
+    let total = Set(store.geofences.keys).union(specs.map(\.id)).count
+    if total > GeofenceService.maxGeofences {
+      done.result(.limit, ["limit": GeofenceService.maxGeofences])
+      return
+    }
+    if total > available && !canRotate(available) {
+      done.result(.limit, ["limit": GeofenceService.maxRegions])
+      return
+    }
+    var previous: [String: GeofenceSpec] = [:]
+    for var spec in specs {
+      if let old = store.geofences[spec.id] { previous[spec.id] = old }
+      // The newest for the `newest` rotation.
+      spec.order = store.nextOrder
+      store.nextOrder += 1
+      store.geofences[spec.id] = spec
+      // Added again: whatever was known about being inside no longer holds.
+      store.heldExits.remove(spec.id)
+    }
+    store.save()
+    let started = sync(position: manager.location, fresh: Set(specs.map(\.id)), quiet: false)
+    let pending = PendingAdd(specs: specs, previous: previous, waiting: started, done: done)
+    if started.isEmpty {
+      // Every new geofence is far away: kept until the rotation chooses it.
+      done.result(.ok)
+      return
+    }
+    pendingAdds.append(pending)
+    pending.timer = GeofenceThread.shared.after(GeofenceService.timeout) { [weak self] in
+      // The regions stay requested: they may still start.
+      self?.finish(pending, .timeout)
+    }
+  }
+
+  private func finish(_ pending: PendingAdd, _ code: ResultCode, _ fields: [String: Any] = [:]) {
+    guard let index = pendingAdds.firstIndex(where: { $0 === pending }) else { return }
+    pendingAdds.remove(at: index)
+    pending.timer?.invalidate()
+    if code != .ok && code != .timeout {
+      // All or none: restore what the request replaced.
+      var replaced: Set<String> = []
+      for spec in pending.specs {
+        if let old = pending.previous[spec.id] {
+          store.geofences[spec.id] = old
+          replaced.insert(spec.id)
+        } else {
+          store.geofences.removeValue(forKey: spec.id)
+          stop(spec.id)
+        }
+      }
+      store.save()
+      sync(position: manager?.location, fresh: replaced, quiet: true)
+    }
+    pending.done.result(code, fields)
+  }
+
+  func remove(_ json: String, _ done: DartPort) {
+    guard let ids = parse(json) as? [String] else {
+      done.result(.failed, ["message": "Invalid ids."])
+      return
+    }
+    let manager = ensureManager()
+    for id in ids {
+      store.geofences.removeValue(forKey: id)
+      // Also stops a region that is not listed yet (just added).
+      stop(id)
+    }
+    store.save()
+    // The freed regions go to the next nearest geofences.
+    sync(position: manager.location, fresh: [], quiet: false)
+    done.result(.ok)
+  }
+
+  func removeAll(_ done: DartPort) {
+    let manager = ensureManager()
+    for region in manager.monitoredRegions
+    where ourId(region) != nil || region.identifier == Rotation.boundaryId {
+      manager.stopMonitoring(for: region)
+    }
+    for id in monitored { stop(id) }
+    for id in store.geofences.keys { stop(id) }
+    manager.stopMonitoring(for: boundaryRegion())
+    hasBoundary = false
+    store.geofences.removeAll()
+    pendingInitial.removeAll()
+    store.save()
+    done.result(.ok)
+  }
+
+  /// Whether geofences beyond the limit can be rotated with [available]
+  /// regions: `nearest` needs one for a geofence and one for the boundary.
+  private func canRotate(_ available: Int) -> Bool {
+    switch store.rotation {
+    case Rotation.nearest: return available >= 2
+    case Rotation.newest: return available >= 1
+    default: return false
+    }
+  }
+
+  func setRotation(_ mode: String, _ done: DartPort) {
+    guard Rotation.modes.contains(mode) else {
+      done.result(.failed, ["message": "Invalid rotation mode."])
+      return
+    }
+    ensureManager()
+    if mode == Rotation.none && store.geofences.count > available {
+      done.result(.limit, ["limit": GeofenceService.maxRegions])
+      return
+    }
+    store.rotation = mode
+    store.save()
+    sync(position: manager?.location, fresh: [], quiet: false)
+    done.result(.ok)
+  }
+
+  func rotation(_ done: DartPort) {
+    done.result(.ok, ["rotation": store.rotation])
+  }
+
+  func registered(_ done: DartPort) {
+    done.result(.ok, ["geofences": store.geofences.values.map(\.json)])
+  }
+
+  func storeHandles(dispatcher: Int64, handler: Int64) {
+    store.dispatcher = dispatcher
+    store.handler = handler
+    store.save()
+    // No delivery here: the isolate that set the handler starts receiving
+    // right after, and the events go to it.
+  }
+
+  // MARK: Delivery
+
+  func startReceiving(_ id: Int, engine: Int, headless: Bool, port: DartPort) {
+    nextOrder += 1
+    receivers[id] = Receiver(id: id, engine: engine, headless: headless, port: port, order: nextOrder)
+    if !store.geofences.isEmpty { ensureManager() }
+    deliver()
+  }
+
+  func stopReceiving(_ id: Int) {
+    guard receivers.removeValue(forKey: id) != nil else { return }
+    inflight = inflight.filter { $0.value != id }
+    deliver()
+  }
+
+  func detach(engine: Int) {
+    let gone = receivers.values.filter { $0.engine == engine && engine != -1 }.map(\.id)
+    guard !gone.isEmpty else { return }
+    for id in gone { receivers.removeValue(forKey: id) }
+    inflight = inflight.filter { !gone.contains($0.value) }
+    deliver()
+  }
+
+  func acknowledge(_ seq: Int) {
+    inflight.removeValue(forKey: seq)
+    store.events.removeAll { ($0["seq"] as? NSNumber)?.intValue == seq }
+    store.save()
+    if backgroundRunning && store.events.isEmpty { endBackground() }
+  }
+
+  /// Sends the events not yet sent to the preferred receiver, or starts the
+  /// background isolate when there is none.
+  private func deliver() {
+    let waiting = store.events.filter {
+      guard let seq = ($0["seq"] as? NSNumber)?.intValue else { return false }
+      return inflight[seq] == nil
+    }
+    if waiting.isEmpty {
+      if backgroundRunning && store.events.isEmpty { endBackground() }
+      return
+    }
+    // An app isolate first, the most recent one.
+    let target = receivers.values.max {
+      ($0.headless ? 0 : 1, $0.order) < ($1.headless ? 0 : 1, $1.order)
+    }
+    guard let target else {
+      if store.dispatcher != 0 && !backgroundRunning { beginBackground() }
+      return
+    }
+    for event in waiting {
+      guard let seq = (event["seq"] as? NSNumber)?.intValue else { continue }
+      inflight[seq] = target.id
+      target.port.send(event)
+    }
+  }
+
+  private func beginBackground() {
+    backgroundRunning = true
+    let dispatcher = store.dispatcher
+    backgroundTimer?.invalidate()
+    backgroundTimer = GeofenceThread.shared.after(GeofenceService.backgroundLifetime) {
+      [weak self] in self?.endBackground()
+    }
+    // The service lives as long as the app: no weak references needed.
+    DispatchQueue.main.async {
+      let started = WhereaboutsGeofenceBridge.startBackground?(dispatcher) ?? false
+      if !started {
+        GeofenceThread.shared.run { self.endBackground() }
+      }
+    }
+  }
+
+  private func endBackground() {
+    guard backgroundRunning else { return }
+    backgroundRunning = false
+    backgroundTimer?.invalidate()
+    backgroundTimer = nil
+    let gone = receivers.values.filter(\.headless).map(\.id)
+    for id in gone { receivers.removeValue(forKey: id) }
+    inflight = inflight.filter { !gone.contains($0.value) }
+    DispatchQueue.main.async { WhereaboutsGeofenceBridge.stopBackground?() }
+  }
+
+  /// Keeps an event and delivers it. [location] is the position that
+  /// confirmed it; by default the last position Core Location knows.
+  private func record(_ id: String, _ transition: String, location: CLLocation? = nil) {
+    var event: [String: Any] = [
+      "seq": store.takeSeq(), "id": id, "transition": transition,
+      "timestamp": (Date().timeIntervalSince1970 * 1000).rounded(),
+    ]
+    if let location = location ?? manager?.location, location.horizontalAccuracy >= 0,
+      CLLocationCoordinate2DIsValid(location.coordinate)
+    {
+      event["location"] = [
+        "latitude": location.coordinate.latitude, "longitude": location.coordinate.longitude,
+        "accuracy": location.horizontalAccuracy,
+        "timestamp": (location.timestamp.timeIntervalSince1970 * 1000).rounded(),
+      ]
+    }
+    store.events.append(event)
+    store.save()
+    deliver()
+  }
+
+  // MARK: Boundary and exit checks
+
+  /// The device left the boundary: chooses the geofences again around its
+  /// new position.
+  private func leftBoundary() {
+    let time = BackgroundTime()
+    OneShot.request(accuracy: kCLLocationAccuracyHundredMeters, timeout: 15) { [weak self] p in
+      guard let self else { return }
+      self.sync(position: p ?? self.manager?.location, fresh: [], quiet: false)
+      time.end()
+    }
+  }
+
+  /// Checks the exit of [spec] with its exit check before reporting it:
+  /// reported when a recent position is farther outside than its accuracy
+  /// plus the margin, or a new precise one is past the margin, or no position
+  /// comes and `reportIfUnknown` is set. Otherwise the exit is held back: the
+  /// device counts as inside, and the region is started again so that iOS
+  /// reports the next transition (an exit, checked again, or an enter, not
+  /// reported).
+  private func checkExit(_ spec: GeofenceSpec) {
+    if let last = manager?.location, last.horizontalAccuracy >= 0,
+      -last.timestamp.timeIntervalSinceNow < 30,
+      spec.edge(last) - last.horizontalAccuracy > spec.checkMargin
+    {
+      record(spec.id, "exit", location: last)
+      return
+    }
+    let time = BackgroundTime()
+    OneShot.request(accuracy: kCLLocationAccuracyBest, timeout: spec.checkTimeout) {
+      [weak self] fix in
+      guard let self else { return }
+      // Removed or replaced meanwhile.
+      if let current = self.store.geofences[spec.id], current.exit {
+        let usable = fix.flatMap { $0.horizontalAccuracy >= 0 ? $0 : nil }
+        let outside = usable.map { current.edge($0) > current.checkMargin } ?? current.reportIfUnknown
+        if outside {
+          self.record(spec.id, "exit", location: usable)
+        } else {
+          self.store.heldExits.insert(spec.id)
+          self.store.save()
+          self.pendingInitial.remove(spec.id)
+          self.manager?.stopMonitoring(for: current.region)
+          self.manager?.startMonitoring(for: current.region)
+        }
+      }
+      time.end()
+    }
+  }
+
+  // MARK: CLLocationManagerDelegate
+
+  private func ourId(_ region: CLRegion?) -> String? {
+    guard let identifier = region?.identifier, identifier.hasPrefix(GeofenceService.prefix)
+    else { return nil }
+    return String(identifier.dropFirst(GeofenceService.prefix.count))
+  }
+
+  /// Whether [region] is one of this package's geofences and reports the
+  /// transition. While the file cannot be read, the region's own settings
+  /// tell.
+  private func reports(_ region: CLRegion, enter: Bool) -> String? {
+    guard let id = ourId(region) else { return nil }
+    if let spec = store.geofences[id] { return (enter ? spec.enter : spec.exit) ? id : nil }
+    guard store.unreadable else { return nil }
+    return (enter ? region.notifyOnEntry : region.notifyOnExit) ? id : nil
+  }
+
+  func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
+    guard let id = reports(region, enter: true) else { return }
+    pendingInitial.remove(id)
+    // Back inside after an exit that was held back: not reported.
+    if store.heldExits.remove(id) != nil {
+      store.save()
+      return
+    }
+    // Already reported from the state that came with the same transition.
+    if let time = initialEnter.removeValue(forKey: id), Date().timeIntervalSince(time) < 60 {
+      return
+    }
+    record(id, "enter")
+  }
+
+  func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
+    if region.identifier == Rotation.boundaryId {
+      boundaryCheck = false
+      leftBoundary()
+      return
+    }
+    guard let id = reports(region, enter: false) else { return }
+    pendingInitial.remove(id)
+    if store.heldExits.remove(id) != nil { store.save() }
+    if let spec = store.geofences[id], spec.checkExit {
+      checkExit(spec)
+    } else {
+      record(id, "exit")
+    }
+  }
+
+  func locationManager(_ manager: CLLocationManager, didStartMonitoringFor region: CLRegion) {
+    if region.identifier == Rotation.boundaryId {
+      if boundaryCheck { manager.requestState(for: region) }
+      return
+    }
+    guard let id = ourId(region) else { return }
+    if pendingInitial.contains(id) { manager.requestState(for: region) }
+    started(id)
+  }
+
+  func locationManager(
+    _ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion
+  ) {
+    if region.identifier == Rotation.boundaryId {
+      guard boundaryCheck, state != .unknown else { return }
+      boundaryCheck = false
+      if state == .outside { leftBoundary() }
+      return
+    }
+    // Also called on every transition: only the first known state after the
+    // start counts here. The state right after the start is often unknown;
+    // the known one follows.
+    guard let id = ourId(region), state != .unknown, pendingInitial.remove(id) != nil else {
+      return
+    }
+    if state == .inside, store.geofences[id]?.enter == true {
+      initialEnter[id] = Date()
+      record(id, "enter")
+    }
+  }
+
+  func locationManager(
+    _ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error
+  ) {
+    let code = (error as? CLError)?.code
+    // Delays are not failures: the region is monitored, events may come late.
+    if code == .regionMonitoringSetupDelayed || code == .regionMonitoringResponseDelayed {
+      if let id = ourId(region) { started(id) }
+      return
+    }
+    if region?.identifier == Rotation.boundaryId {
+      // Without a boundary the rotation waits for the next request or launch.
+      hasBoundary = false
+      return
+    }
+    guard let id = ourId(region) else { return }
+    pendingInitial.remove(id)
+    monitored.remove(id)
+    if let pending = pendingAdds.first(where: { $0.waiting.contains(id) }) {
+      if code == .regionMonitoringDenied {
+        finish(
+          pending, .permissionMissing,
+          ["missing": "always", "message": "Region monitoring was denied."])
+      } else {
+        finish(pending, .failed, ["message": "Monitoring \"\(id)\" failed: \(error)"])
+      }
+    } else if store.geofences.removeValue(forKey: id) != nil {
+      // Failed later, for example after a timeout: no longer registered.
+      store.save()
+    }
+  }
+
+  private func started(_ id: String) {
+    guard let pending = pendingAdds.first(where: { $0.waiting.contains(id) }) else { return }
+    pending.waiting.remove(id)
+    if pending.waiting.isEmpty { finish(pending, .ok) }
+  }
+
+  private func parse(_ json: String) -> Any? {
+    try? JSONSerialization.jsonObject(with: Data(json.utf8))
+  }
+}
