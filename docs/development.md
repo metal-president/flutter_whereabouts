@@ -217,11 +217,13 @@ CI (`.github/workflows/ci.yaml`) runs these jobs on the stable Flutter in
 `android-unit-test` (each with and without Google Play services),
 `android-lint`, `web-test`, `build-ios` (Swift Package Manager),
 `build-ios-cocoapods`, and `build-ios-xcode-27` with Swift Package Manager
-and CocoaPods. For pull requests that change only `*.md` files and
-`docs/`, a `changes` job runs first; only `analyze-test` does real work,
-and the required checks still report with their steps skipped. The weekly workflow
-(`.github/workflows/weekly.yaml`) runs the analysis, the tests and the
-Android and iOS example builds on the latest Flutter beta.
+and CocoaPods. For pull requests that change only `*.md` files and `docs/`,
+a `changes` job runs first; only `analyze-test` does real work, and the
+required checks still report with their steps skipped. The weekly workflow
+(`.github/workflows/weekly.yaml`) runs the analysis, the tests (with the web
+tests), and the Android (with and without Google Play services) and iOS
+(Swift Package Manager and CocoaPods) example builds on the latest Flutter
+beta.
 <!-- /repo-specific -->
 
 ## History and commits

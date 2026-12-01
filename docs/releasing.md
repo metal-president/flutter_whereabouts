@@ -16,8 +16,7 @@ Every release of the packages in this repository follows these steps.
    <!-- repo-specific: platforms -->
    Platforms and SDKs to follow: iOS / Xcode, Android / API level, Google
    Play services, Flutter / Dart and FFIgen / JNIgen, including their location
-   permission rules, verified against the official Apple, Android and Flutter
-   documentation.
+   permission rules.
    <!-- /repo-specific -->
 3. **Dependency review.** For every dependency, read the changelog of each
    version between the lower bound and the newest version, and the security
