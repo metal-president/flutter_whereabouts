@@ -7,7 +7,8 @@ import org.json.JSONObject;
 
 /**
  * The settings of a session, stored for the tracking after the app
- * has ended: the position settings and the notification.
+ * has ended: the position settings, the position filter and the
+ * notification.
  */
 final class TrackingConfig {
   /** 0 lowest, 1 low, 2 balanced, 3 high, 4 best. */
@@ -27,6 +28,16 @@ final class TrackingConfig {
 
   /** Whether removing the app from the recent apps screen ends it. */
   final boolean stopOnTaskRemoved;
+
+  /**
+   * The position filter, which Dart applies to the positions of the tracking
+   * after the app has ended: meters, microseconds and meters per second, 0 or
+   * less for no limit.
+   */
+  final double maxAccuracy;
+
+  final long maxAgeMicros;
+  final double maxSpeed;
 
   TrackingConfig(
       int accuracy,
@@ -56,6 +67,32 @@ final class TrackingConfig {
       @NonNull NotificationSpec notification,
       boolean persistPending,
       boolean stopOnTaskRemoved) {
+    this(
+        accuracy,
+        distanceFilter,
+        intervalMillis,
+        minIntervalMillis,
+        maxDelayMillis,
+        notification,
+        persistPending,
+        stopOnTaskRemoved,
+        0,
+        0,
+        0);
+  }
+
+  TrackingConfig(
+      int accuracy,
+      double distanceFilter,
+      long intervalMillis,
+      long minIntervalMillis,
+      long maxDelayMillis,
+      @NonNull NotificationSpec notification,
+      boolean persistPending,
+      boolean stopOnTaskRemoved,
+      double maxAccuracy,
+      long maxAgeMicros,
+      double maxSpeed) {
     this.accuracy = accuracy;
     this.distanceFilter = distanceFilter;
     this.intervalMillis = intervalMillis;
@@ -64,6 +101,9 @@ final class TrackingConfig {
     this.notification = notification;
     this.persistPending = persistPending;
     this.stopOnTaskRemoved = stopOnTaskRemoved;
+    this.maxAccuracy = maxAccuracy;
+    this.maxAgeMicros = maxAgeMicros;
+    this.maxSpeed = maxSpeed;
   }
 
   TrackingConfig withPosition(
@@ -71,7 +111,10 @@ final class TrackingConfig {
       double distanceFilter,
       long intervalMillis,
       long minIntervalMillis,
-      long maxDelayMillis) {
+      long maxDelayMillis,
+      double maxAccuracy,
+      long maxAgeMicros,
+      double maxSpeed) {
     return new TrackingConfig(
         accuracy,
         distanceFilter,
@@ -80,7 +123,10 @@ final class TrackingConfig {
         maxDelayMillis,
         notification,
         persistPending,
-        stopOnTaskRemoved);
+        stopOnTaskRemoved,
+        maxAccuracy,
+        maxAgeMicros,
+        maxSpeed);
   }
 
   TrackingConfig withStopOnTaskRemoved(boolean stop) {
@@ -92,7 +138,10 @@ final class TrackingConfig {
         maxDelayMillis,
         notification,
         persistPending,
-        stop);
+        stop,
+        maxAccuracy,
+        maxAgeMicros,
+        maxSpeed);
   }
 
   TrackingConfig withNotification(@NonNull NotificationSpec spec) {
@@ -104,7 +153,29 @@ final class TrackingConfig {
         maxDelayMillis,
         spec,
         persistPending,
-        stopOnTaskRemoved);
+        stopOnTaskRemoved,
+        maxAccuracy,
+        maxAgeMicros,
+        maxSpeed);
+  }
+
+  /**
+   * The position filter as the {@code filter} of a Dart event ({@code
+   * maxAccuracy}, {@code maxAge} in microseconds, {@code maxSpeed}, each only
+   * when set), or null when it filters nothing.
+   */
+  @Nullable
+  JSONObject filterJson() {
+    if (maxAccuracy <= 0 && maxAgeMicros <= 0 && maxSpeed <= 0) return null;
+    try {
+      JSONObject o = new JSONObject();
+      if (maxAccuracy > 0) o.put("maxAccuracy", maxAccuracy);
+      if (maxAgeMicros > 0) o.put("maxAge", maxAgeMicros);
+      if (maxSpeed > 0) o.put("maxSpeed", maxSpeed);
+      return o;
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   String toJson() {
@@ -125,6 +196,9 @@ final class TrackingConfig {
           .put("maxDelay", maxDelayMillis)
           .put("persist", persistPending)
           .put("stopOnTaskRemoved", stopOnTaskRemoved)
+          .put("maxAccuracy", maxAccuracy)
+          .put("maxAge", maxAgeMicros)
+          .put("maxSpeed", maxSpeed)
           .put("notification", n)
           .toString();
     } catch (JSONException e) {
@@ -147,6 +221,7 @@ final class TrackingConfig {
               optString(n, "title"),
               optString(n, "text"),
               optString(n, "icon"));
+      // Settings stored by 0.1.0 have no filter.
       return new TrackingConfig(
           o.getInt("accuracy"),
           o.getDouble("distanceFilter"),
@@ -155,7 +230,10 @@ final class TrackingConfig {
           o.getLong("maxDelay"),
           spec,
           o.optBoolean("persist", false),
-          o.optBoolean("stopOnTaskRemoved", true));
+          o.optBoolean("stopOnTaskRemoved", true),
+          o.optDouble("maxAccuracy", 0),
+          o.optLong("maxAge", 0),
+          o.optDouble("maxSpeed", 0));
     } catch (JSONException e) {
       return null;
     }

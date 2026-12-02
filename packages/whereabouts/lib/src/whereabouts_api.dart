@@ -6,6 +6,7 @@ import 'exceptions.dart';
 import 'geodesy.dart';
 import 'platform.dart';
 import 'position.dart';
+import 'position_filter.dart';
 import 'settings.dart';
 
 /// Location on iOS and Android.
@@ -93,15 +94,11 @@ abstract final class Whereabouts {
   }
 
   /// Whether [position] is no older than [maxAge] and not dated later than
-  /// [_clockSkew] in the future.
+  /// [positionClockSkew] in the future.
   static bool _isRecent(Position position, Duration maxAge) {
     final age = DateTime.now().toUtc().difference(position.timestamp);
-    return age <= maxAge && age >= -_clockSkew;
+    return age <= maxAge && age >= -positionClockSkew;
   }
-
-  /// How far in the future a cached position may be dated, for small
-  /// differences between the clock of the device and of the location source.
-  static const _clockSkew = Duration(minutes: 1);
 
   /// The last position the device knows, without determining a new one, or
   /// null when there is none. It may be old; check
@@ -171,6 +168,46 @@ final class LocationWatch {
   PlatformWatch? _session;
   bool _ended = false;
 
+  /// How long [WatchSettings.filter] may drop positions in a row before
+  /// the watch sends a [SignalLost]: 30 seconds.
+  static const _filterSilence = Duration(seconds: 30);
+
+  /// The platform of the watch, from the start.
+  late final WhereaboutsPlatform _platform;
+
+  final _filterState = PositionFilterState();
+
+  /// When the updates started.
+  DateTime? _startedAt;
+
+  /// The timestamp of the newest position passed, or the time it passed if
+  /// it was dated later; never moves back.
+  DateTime? _lastPassed;
+
+  /// When the first and the newest of the positions dropped in a row came
+  /// (wall-clock time). A position passed, [Resumed] or [ServiceEnabled]
+  /// ends the row, and so does a time without positions longer than the
+  /// platform's `WhereaboutsPlatform.filterRowGap`.
+  DateTime? _rowStart;
+  DateTime? _rowLast;
+
+  /// Whether a [SignalLost] was sent since the last position passed (or the
+  /// last [Resumed] or [ServiceEnabled]).
+  bool _signalLost = false;
+
+  /// Whether that [SignalLost] came from the filter, not the platform.
+  bool _signalLostByFilter = false;
+
+  /// Whether a position was dropped since that [SignalLost]. The platform
+  /// counts the dropped positions as positions: its next [SignalLost] would
+  /// repeat the one sent.
+  bool _droppedSinceSignalLost = false;
+
+  /// Whether a position was dropped since the last one passed: the
+  /// platform dates its [SignalLost] with the last position it delivered,
+  /// which the app did not get.
+  bool _droppedSincePassed = false;
+
   /// The events. A single-subscription stream: listening starts the
   /// updates, cancelling the subscription stops them.
   ///
@@ -194,18 +231,16 @@ final class LocationWatch {
     settings.validate();
     if (_ended) return;
     _settings = settings;
+    if (filtersNothing(settings.filter)) _endRow();
     await _session?.update(settings);
   }
 
   void _start() {
+    final platform = WhereaboutsRegistry.platform;
+    _platform = platform;
+    _startedAt = platform.now().toUtc();
     try {
-      _session = WhereaboutsRegistry.platform.watch(
-        _settings,
-        onEvent: (event) {
-          if (!_ended) _controller.add(event);
-        },
-        onError: _fail,
-      );
+      _session = platform.watch(_settings, onEvent: _onEvent, onError: _fail);
     } on WhereaboutsException catch (e) {
       _fail(e);
     } catch (e) {
@@ -214,9 +249,107 @@ final class LocationWatch {
     }
   }
 
+  void _onEvent(LocationEvent event) {
+    if (_ended) return;
+    switch (event) {
+      case PositionUpdate(:final position):
+        final passes = _filterState.accept(
+          position,
+          _settings.filter,
+          now: _platform.now(),
+        );
+        if (!passes) {
+          _dropped();
+          return;
+        }
+        // The newest position passed (one dated before it can pass too), but
+        // not later than now, in case of a position dated in the future.
+        final now = _platform.now().toUtc();
+        final dated = position.timestamp.isAfter(now)
+            ? now
+            : position.timestamp;
+        final last = _lastPassed;
+        if (last == null || dated.isAfter(last)) _lastPassed = dated;
+        _droppedSincePassed = false;
+        _resetSignalLost();
+      case SignalLost():
+        // Already reported: by the filter, or by the platform before the
+        // positions that the filter dropped.
+        if (_signalLostByFilter || (_signalLost && _droppedSinceSignalLost)) {
+          return;
+        }
+        _signalLost = true;
+        _droppedSinceSignalLost = false;
+        if (_droppedSincePassed) {
+          // Dated with the last position the app got.
+          _controller.add(SignalLost(_lastPassed ?? _startedAt!));
+          return;
+        }
+      case Paused() || ServiceDisabled():
+        break;
+      // The updates start again: as on the platform, the next lost signal
+      // is reported again.
+      case Resumed() || ServiceEnabled():
+        _resetSignalLost();
+    }
+    _controller.add(event);
+  }
+
+  /// The filter dropped a position. When it has dropped the positions that
+  /// came for [_filterSilence], none longer than the platform's
+  /// `WhereaboutsPlatform.filterRowGap` after the one before, the watch
+  /// sends [SignalLost]. A longer time without positions (as with a
+  /// distance filter while the device does not move) starts a new row: only
+  /// the platform knows whether positions should have come. The positions
+  /// of a batch come at once, so dropping its older ones does not count as
+  /// a lost signal. Decided as the positions come, in wall-clock time, so
+  /// that the time the device sleeps counts too.
+  void _dropped() {
+    _droppedSinceSignalLost = true;
+    _droppedSincePassed = true;
+    final now = _platform.now();
+    final start = _rowStart;
+    final last = _rowLast;
+    // Also a new row if the clock was set back.
+    if (start == null ||
+        last == null ||
+        now.isBefore(last) ||
+        now.difference(last) > _platform.filterRowGap(_settings)) {
+      _rowStart = now;
+    } else if (now.difference(start) >= _filterSilence) {
+      _sendSignalLost();
+    }
+    _rowLast = now;
+  }
+
+  void _endRow() {
+    _rowStart = null;
+    _rowLast = null;
+  }
+
+  /// Sends [SignalLost] for the positions the filter dropped, once per
+  /// silence.
+  void _sendSignalLost() {
+    if (_signalLost) return;
+    _signalLost = true;
+    _signalLostByFilter = true;
+    _droppedSinceSignalLost = false;
+    _controller.add(SignalLost(_lastPassed ?? _startedAt!));
+  }
+
+  /// After a position passed, [Resumed] or [ServiceEnabled]: the positions
+  /// dropped start a new row, and the next lost signal is reported again.
+  void _resetSignalLost() {
+    _endRow();
+    _signalLost = false;
+    _signalLostByFilter = false;
+    _droppedSinceSignalLost = false;
+  }
+
   void _fail(WhereaboutsException error) {
     if (_ended) return;
     _ended = true;
+    _endRow();
     _session = null;
     _controller
       ..addError(error)
@@ -225,6 +358,7 @@ final class LocationWatch {
 
   Future<void> _stop() async {
     _ended = true;
+    _endRow();
     final session = _session;
     _session = null;
     await session?.stop();

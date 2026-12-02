@@ -163,6 +163,13 @@ extension type WhereaboutsTrackingAlwaysBridge._(objc.ObjCObject object$)
   ///
   /// \param persistPending whether the positions waiting for the
   /// handler after the app has ended are kept on the device.
+  ///
+  /// \param maxAccuracy the position filter, applied in Dart to the positions
+  /// of the tracking after the app has ended: meters, 0 for no limit.
+  ///
+  /// \param maxAge microseconds, 0 for no limit.
+  ///
+  /// \param maxSpeed meters per second, 0 for no limit.
   static void start(
     int id, {
     required int engine,
@@ -172,15 +179,18 @@ extension type WhereaboutsTrackingAlwaysBridge._(objc.ObjCObject object$)
     required bool pausesAutomatically,
     required bool showsIndicator,
     required bool persistPending,
+    required double maxAccuracy,
+    required int maxAge,
+    required double maxSpeed,
     required int port,
     required ffi.Pointer<
       ffi.NativeFunction<ffi.Int8 Function(ffi.Int64, ffi.Pointer<ffi.Void>)>
     >
     post,
   }) {
-    _objc_msgSend_106hlfc(
+    _objc_msgSend_123h3ay(
       _class_WhereaboutsTrackingAlwaysBridge,
-      _sel_start_engine_accuracy_distanceFilter_activityType_pausesAutomatically_showsIndicator_persistPending_port_post_,
+      _sel_start_engine_accuracy_distanceFilter_activityType_pausesAutomatically_showsIndicator_persistPending_maxAccuracy_maxAge_maxSpeed_port_post_,
       id,
       engine,
       accuracy,
@@ -189,6 +199,9 @@ extension type WhereaboutsTrackingAlwaysBridge._(objc.ObjCObject object$)
       pausesAutomatically,
       showsIndicator,
       persistPending,
+      maxAccuracy,
+      maxAge,
+      maxSpeed,
       port,
       post,
     );
@@ -256,7 +269,8 @@ extension type WhereaboutsTrackingAlwaysBridge._(objc.ObjCObject object$)
     );
   }
 
-  /// Applies the settings of the watch to session [id] of [engine].
+  /// Applies the settings of the watch, with its position filter (as in
+  /// <code>start</code>), to session [id] of [engine].
   static void update(
     int id, {
     required int engine,
@@ -264,16 +278,22 @@ extension type WhereaboutsTrackingAlwaysBridge._(objc.ObjCObject object$)
     required double distanceFilter,
     required int activityType,
     required bool pausesAutomatically,
+    required double maxAccuracy,
+    required int maxAge,
+    required double maxSpeed,
   }) {
-    _objc_msgSend_11cojz6(
+    _objc_msgSend_jxe8z0(
       _class_WhereaboutsTrackingAlwaysBridge,
-      _sel_update_engine_accuracy_distanceFilter_activityType_pausesAutomatically_,
+      _sel_update_engine_accuracy_distanceFilter_activityType_pausesAutomatically_maxAccuracy_maxAge_maxSpeed_,
       id,
       engine,
       accuracy,
       distanceFilter,
       activityType,
       pausesAutomatically,
+      maxAccuracy,
+      maxAge,
+      maxSpeed,
     );
   }
 
@@ -314,7 +334,7 @@ final _class_WhereaboutsTrackingAlwaysBridge = objc.getClass(
     _class_WhereaboutsTrackingAlwaysBridge_raw,
   ).cast(),
 );
-final _objc_msgSend_106hlfc = objc.msgSendPointer
+final _objc_msgSend_123h3ay = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
         ffi.Void Function(
@@ -328,6 +348,9 @@ final _objc_msgSend_106hlfc = objc.msgSendPointer
           ffi.Bool,
           ffi.Bool,
           ffi.Bool,
+          ffi.Double,
+          ffi.Long,
+          ffi.Double,
           ffi.Int64,
           ffi.Pointer<
             ffi.NativeFunction<
@@ -349,39 +372,15 @@ final _objc_msgSend_106hlfc = objc.msgSendPointer
         bool,
         bool,
         bool,
+        double,
+        int,
+        double,
         int,
         ffi.Pointer<
           ffi.NativeFunction<
             ffi.Int8 Function(ffi.Int64, ffi.Pointer<ffi.Void>)
           >
         >,
-      )
-    >();
-final _objc_msgSend_11cojz6 = objc.msgSendPointer
-    .cast<
-      ffi.NativeFunction<
-        ffi.Void Function(
-          ffi.Pointer<objc.ObjCObjectImpl>,
-          ffi.Pointer<objc.ObjCSelector>,
-          ffi.Long,
-          ffi.Long,
-          ffi.Long,
-          ffi.Double,
-          ffi.Long,
-          ffi.Bool,
-        )
-      >
-    >()
-    .asFunction<
-      void Function(
-        ffi.Pointer<objc.ObjCObjectImpl>,
-        ffi.Pointer<objc.ObjCSelector>,
-        int,
-        int,
-        int,
-        double,
-        int,
-        bool,
       )
     >();
 final _objc_msgSend_151sglz = objc.msgSendPointer
@@ -568,6 +567,39 @@ final _objc_msgSend_ahp3sl = objc.msgSendPointer
         >,
       )
     >();
+final _objc_msgSend_jxe8z0 = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Long,
+          ffi.Long,
+          ffi.Long,
+          ffi.Double,
+          ffi.Long,
+          ffi.Bool,
+          ffi.Double,
+          ffi.Long,
+          ffi.Double,
+        )
+      >
+    >()
+    .asFunction<
+      void Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        int,
+        int,
+        int,
+        double,
+        int,
+        bool,
+        double,
+        int,
+        double,
+      )
+    >();
 final _objc_msgSend_pysgoz = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
@@ -596,9 +628,9 @@ late final _sel_new = objc.registerName("new");
 late final _sel_startReceiving_engine_headless_port_post_ = objc.registerName(
   "startReceiving:engine:headless:port:post:",
 );
-late final _sel_start_engine_accuracy_distanceFilter_activityType_pausesAutomatically_showsIndicator_persistPending_port_post_ =
+late final _sel_start_engine_accuracy_distanceFilter_activityType_pausesAutomatically_showsIndicator_persistPending_maxAccuracy_maxAge_maxSpeed_port_post_ =
     objc.registerName(
-      "start:engine:accuracy:distanceFilter:activityType:pausesAutomatically:showsIndicator:persistPending:port:post:",
+      "start:engine:accuracy:distanceFilter:activityType:pausesAutomatically:showsIndicator:persistPending:maxAccuracy:maxAge:maxSpeed:port:post:",
     );
 late final _sel_stopAll = objc.registerName("stopAll");
 late final _sel_stopReceiving_ = objc.registerName("stopReceiving:");
@@ -606,9 +638,9 @@ late final _sel_stop_engine_ = objc.registerName("stop:engine:");
 late final _sel_storeHandles_handler_ = objc.registerName(
   "storeHandles:handler:",
 );
-late final _sel_update_engine_accuracy_distanceFilter_activityType_pausesAutomatically_ =
+late final _sel_update_engine_accuracy_distanceFilter_activityType_pausesAutomatically_maxAccuracy_maxAge_maxSpeed_ =
     objc.registerName(
-      "update:engine:accuracy:distanceFilter:activityType:pausesAutomatically:",
+      "update:engine:accuracy:distanceFilter:activityType:pausesAutomatically:maxAccuracy:maxAge:maxSpeed:",
     );
 typedef instancetype = ffi.Pointer<objc.ObjCObjectImpl>;
 typedef Dartinstancetype = objc.ObjCObject;

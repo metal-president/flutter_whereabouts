@@ -110,16 +110,22 @@ public final class WhereaboutsTrackingAlwaysBridge: NSObject {
   ///   - showsIndicator: `showsBackgroundLocationIndicator`.
   ///   - persistPending: whether the positions waiting for the
   ///     handler after the app has ended are kept on the device.
+  ///   - maxAccuracy: the position filter, applied in Dart to the positions
+  ///     of the tracking after the app has ended: meters, 0 for no limit.
+  ///   - maxAge: microseconds, 0 for no limit.
+  ///   - maxSpeed: meters per second, 0 for no limit.
   @objc public static func start(
     _ id: Int, engine: Int, accuracy: Int, distanceFilter: Double, activityType: Int,
     pausesAutomatically: Bool, showsIndicator: Bool, persistPending: Bool,
+    maxAccuracy: Double, maxAge: Int, maxSpeed: Double,
     port: Int64, post: DartPost
   ) {
     let key = SessionKey(engine: engine, id: id)
-    let config = TrackingConfig(
+    var config = TrackingConfig(
       accuracy: accuracy, distanceFilter: distanceFilter, activityType: activityType,
       pausesAutomatically: pausesAutomatically, showsIndicator: showsIndicator,
       persistPending: persistPending)
+    config.setFilter(maxAccuracy: maxAccuracy, maxAge: maxAge, maxSpeed: maxSpeed)
     let target = SessionPort(port: port, post: post)
     // iOS keeps an app running for location updates started in the
     // foreground only. The state can be read on the main thread only, where
@@ -133,16 +139,18 @@ public final class WhereaboutsTrackingAlwaysBridge: NSObject {
     }
   }
 
-  /// Applies the settings of the watch to session [id] of [engine].
+  /// Applies the settings of the watch, with its position filter (as in
+  /// `start`), to session [id] of [engine].
   @objc public static func update(
     _ id: Int, engine: Int, accuracy: Int, distanceFilter: Double, activityType: Int,
-    pausesAutomatically: Bool
+    pausesAutomatically: Bool, maxAccuracy: Double, maxAge: Int, maxSpeed: Double
   ) {
     let key = SessionKey(engine: engine, id: id)
     BackgroundThread.shared.run {
       Sessions.shared.update(
         key: key, accuracy: accuracy, distanceFilter: distanceFilter,
-        activityType: activityType, pausesAutomatically: pausesAutomatically)
+        activityType: activityType, pausesAutomatically: pausesAutomatically,
+        maxAccuracy: maxAccuracy, maxAge: maxAge, maxSpeed: maxSpeed)
     }
   }
 
@@ -249,6 +257,12 @@ struct TrackingConfig: Codable, Equatable {
   var showsIndicator: Bool
   /// Whether positions waiting for the handler are kept on the device.
   var persistPending: Bool
+  /// The position filter, which Dart applies to the positions of the
+  /// tracking after the app has ended: meters, microseconds and meters per
+  /// second; nil for no limit.
+  var maxAccuracy: Double?
+  var maxAge: Int?
+  var maxSpeed: Double?
 
   init(
     accuracy: Int, distanceFilter: Double, activityType: Int, pausesAutomatically: Bool,
@@ -271,6 +285,27 @@ struct TrackingConfig: Codable, Equatable {
     pausesAutomatically = try c.decode(Bool.self, forKey: .pausesAutomatically)
     showsIndicator = try c.decode(Bool.self, forKey: .showsIndicator)
     persistPending = try c.decodeIfPresent(Bool.self, forKey: .persistPending) ?? false
+    // Settings stored by 0.1.0 have no filter.
+    maxAccuracy = try c.decodeIfPresent(Double.self, forKey: .maxAccuracy)
+    maxAge = try c.decodeIfPresent(Int.self, forKey: .maxAge)
+    maxSpeed = try c.decodeIfPresent(Double.self, forKey: .maxSpeed)
+  }
+
+  /// Sets the position filter; values of 0 or less are no limit.
+  mutating func setFilter(maxAccuracy: Double, maxAge: Int, maxSpeed: Double) {
+    self.maxAccuracy = maxAccuracy > 0 ? maxAccuracy : nil
+    self.maxAge = maxAge > 0 ? maxAge : nil
+    self.maxSpeed = maxSpeed > 0 ? maxSpeed : nil
+  }
+
+  /// The position filter as the `filter` of a Dart event (see
+  /// `decodeEvent`), or nil when it filters nothing.
+  var filterFields: [String: Any]? {
+    var fields: [String: Any] = [:]
+    if let maxAccuracy { fields["maxAccuracy"] = maxAccuracy }
+    if let maxAge { fields["maxAge"] = maxAge }
+    if let maxSpeed { fields["maxSpeed"] = maxSpeed }
+    return fields.isEmpty ? nil : fields
   }
 }
 
@@ -368,12 +403,13 @@ final class Sessions {
 
   func update(
     key: SessionKey, accuracy: Int, distanceFilter: Double, activityType: Int,
-    pausesAutomatically: Bool
+    pausesAutomatically: Bool, maxAccuracy: Double, maxAge: Int, maxSpeed: Double
   ) {
     guard let entry = entries[key] else { return }
     entry.keeper.update(
       accuracy: accuracy, distanceFilter: distanceFilter, activityType: activityType,
-      pausesAutomatically: pausesAutomatically)
+      pausesAutomatically: pausesAutomatically, maxAccuracy: maxAccuracy, maxAge: maxAge,
+      maxSpeed: maxSpeed)
     if entry.order == newest?.order { Store.shared.setActive(entry.keeper.config) }
   }
 
@@ -515,11 +551,15 @@ final class Keeper: NSObject, CLLocationManagerDelegate {
     startServiceSession()
   }
 
-  func update(accuracy: Int, distanceFilter: Double, activityType: Int, pausesAutomatically: Bool) {
+  func update(
+    accuracy: Int, distanceFilter: Double, activityType: Int, pausesAutomatically: Bool,
+    maxAccuracy: Double, maxAge: Int, maxSpeed: Double
+  ) {
     config.accuracy = accuracy
     config.distanceFilter = distanceFilter
     config.activityType = activityType
     config.pausesAutomatically = pausesAutomatically
+    config.setFilter(maxAccuracy: maxAccuracy, maxAge: maxAge, maxSpeed: maxSpeed)
     configure()
   }
 

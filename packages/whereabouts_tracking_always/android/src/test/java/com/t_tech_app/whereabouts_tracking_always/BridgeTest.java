@@ -104,6 +104,9 @@ public class BridgeTest {
         5000,
         -1,
         0,
+        0,
+        0,
+        0,
         codes);
   }
 

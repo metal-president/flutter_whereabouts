@@ -105,6 +105,11 @@ final class CurrentRequest {
 ///   ...
 /// });
 /// ```
+///
+/// The `SignalLost` of a watch's `WatchSettings.filter` follows Android
+/// here: dropped positions no more than 30 seconds (or 3 intervals, plus
+/// `maxUpdateDelay`) apart count as a row. Override [filterRowGap] for the
+/// 30 seconds of iOS.
 class FakeWhereabouts extends WhereaboutsPlatform {
   /// Creates a fake with no results set: `Whereabouts.current` throws until
   /// a test sets one, and `Whereabouts.lastKnown` returns null.
@@ -114,6 +119,15 @@ class FakeWhereabouts extends WhereaboutsPlatform {
   final _watches = <_FakeWatch>[];
   final _calls = <WhereaboutsCall>[];
   final _currentRequests = <CurrentRequest>[];
+
+  /// The time by which a watch's `WatchSettings.filter` measures the age of
+  /// positions and when to send its `SignalLost`: `DateTime.now` by default.
+  /// In `fakeAsync`, set it to `clock.now` (package:clock) so that `elapse`
+  /// moves it.
+  DateTime Function() clock = DateTime.now;
+
+  @override
+  DateTime now() => clock();
 
   /// What `Whereabouts.lastKnown` returns. Null by default.
   Position? lastKnownPosition;

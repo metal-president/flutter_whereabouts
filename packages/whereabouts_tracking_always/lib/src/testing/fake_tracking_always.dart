@@ -120,6 +120,8 @@ class FakeTrackingAlways extends TrackingAlwaysPlatform {
 
   /// Sends [event] to the handler, as the platform does after the app has
   /// ended, and waits for it. Does nothing but record it without a handler.
+  /// The event is sent as it is: the `WatchSettings.filter` that the
+  /// platform applies to those positions is not applied here.
   Future<void> emit(LocationEvent event) => handle(event);
 
   @override

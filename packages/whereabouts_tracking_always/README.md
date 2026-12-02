@@ -208,6 +208,20 @@ While tracking goes on after the app has ended, the handler also gets
 `ServiceDisabled` and `ServiceEnabled` when location services are turned off
 and on again.
 
+The watch's `WatchSettings.filter` (see whereabouts) applies after the app
+has ended too: it is stored with the watch's settings, and the positions it
+drops do not reach the handler. `maxAge` counts until a position arrived on
+the device, so positions that wait for the handler are not dropped for
+waiting. `maxSpeed` compares with the last position passed in the same
+isolate and watch, so after the app has ended, and with each new watch, it
+starts again with the first position. On iOS, when the system starts the
+app again after it has ended, the first positions are coarse (from cell
+towers and Wi-Fi): a small `maxAccuracy` drops them, and the handler gets
+positions once precise ones come. The filter applies as positions
+arrive, before they wait for the handler, so a position dropped later
+because too many wait still counts as the last one passed. The filter sends
+no `SignalLost` after the app has ended.
+
 The positions that come after the app has ended wait for the handler in
 memory by default (`PendingBuffer.memory`): nothing is written to the
 device, and those not yet handled are lost if the system ends the app

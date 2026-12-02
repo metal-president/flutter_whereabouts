@@ -1,3 +1,15 @@
+## 0.1.1
+
+- `WatchSettings.filter` (whereabouts 0.3.1) also applies after the app has
+  ended: the filter is stored with the watch's settings, and the positions it
+  drops do not reach the handler. While the app runs, it applies to the
+  watch's events and the handler as for `Whereabouts.watch`.
+- Android, with or without a filter: positions without an accuracy that
+  come after the app has ended no longer reach the handler. They are not
+  valid positions; 0.1.0 passed them with an accuracy of 0. A watch, and iOS
+  after the app has ended, already leave them out.
+- Requires whereabouts 0.3.1.
+
 ## 0.1.0
 
 - First release: `TrackingAlways.watch`, tracking that goes on after the app

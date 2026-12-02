@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.json.JSONObject;
 
 /**
  * Sessions of TrackingAlways, called from Dart through JNIgen bindings.
@@ -125,6 +126,10 @@ public final class WhereaboutsTrackingAlwaysBridge {
    * @param accuracy 0 lowest, 1 low, 2 balanced, 3 high, 4 best: the position
    *     settings are stored for the tracking after the app has ended.
    * @param minIntervalMillis -1 for the default.
+   * @param maxAccuracy the position filter, applied in Dart to the positions
+   *     of the tracking after the app has ended: meters, 0 for no limit.
+   * @param maxAgeMicros microseconds, 0 for no limit.
+   * @param maxSpeed meters per second, 0 for no limit.
    */
   public static void start(
       long id,
@@ -143,6 +148,9 @@ public final class WhereaboutsTrackingAlwaysBridge {
       long intervalMillis,
       long minIntervalMillis,
       long maxDelayMillis,
+      double maxAccuracy,
+      long maxAgeMicros,
+      double maxSpeed,
       @NonNull Listener listener) {
     NotificationSpec spec =
         new NotificationSpec(
@@ -156,13 +164,19 @@ public final class WhereaboutsTrackingAlwaysBridge {
             maxDelayMillis,
             spec,
             persistPending,
-            stopOnTaskRemoved);
+            stopOnTaskRemoved,
+            maxAccuracy,
+            maxAgeMicros,
+            maxSpeed);
     Session session =
         new Session(new Key(engine, id), spec, stopOnTaskRemoved, config, listener);
     MAIN.post(() -> begin(session));
   }
 
-  /** Applies new position settings to session {@code id} of {@code engine}. */
+  /**
+   * Applies new position settings and a new position filter (as in {@link
+   * #start}) to session {@code id} of {@code engine}.
+   */
   public static void update(
       long id,
       long engine,
@@ -170,7 +184,10 @@ public final class WhereaboutsTrackingAlwaysBridge {
       double distanceFilter,
       long intervalMillis,
       long minIntervalMillis,
-      long maxDelayMillis) {
+      long maxDelayMillis,
+      double maxAccuracy,
+      long maxAgeMicros,
+      double maxSpeed) {
     Key key = new Key(engine, id);
     MAIN.post(
         () -> {
@@ -178,7 +195,14 @@ public final class WhereaboutsTrackingAlwaysBridge {
           if (session == null) return;
           session.config =
               session.config.withPosition(
-                  accuracy, distanceFilter, intervalMillis, minIntervalMillis, maxDelayMillis);
+                  accuracy,
+                  distanceFilter,
+                  intervalMillis,
+                  minIntervalMillis,
+                  maxDelayMillis,
+                  maxAccuracy,
+                  maxAgeMicros,
+                  maxSpeed);
           if (session == newest()) storeResume(session);
         });
   }
@@ -675,7 +699,8 @@ public final class WhereaboutsTrackingAlwaysBridge {
     if (config == null) return;
     Context app = c.getApplicationContext();
     Delivery.loadPending(app, config.persistPending);
-    tracker = LocationSource.create(app, location -> Delivery.enqueue(app, location));
+    JSONObject filter = config.filterJson();
+    tracker = LocationSource.create(app, location -> Delivery.enqueue(app, location, filter));
     tracker.start(config);
     ServiceState.start(app, enabled -> Delivery.enqueueServiceChange(app, enabled));
     updateRunning();

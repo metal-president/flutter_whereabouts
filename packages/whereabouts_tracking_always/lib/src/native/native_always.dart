@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:ui' show CallbackHandle, PluginUtilities;
 
 import 'package:flutter/foundation.dart';
+import 'package:whereabouts/internal.dart';
 import 'package:whereabouts/whereabouts.dart';
 
 import '../end.dart';
@@ -56,6 +57,15 @@ abstract interface class ReceiverBridge {
 /// else the stored one) and is then acknowledged. Events are handled one at
 /// a time, in order. The events of a watch that runs in this
 /// isolate go through [handle] too.
+///
+/// The positions of the tracking after the app has ended carry the
+/// `WatchSettings.filter` of their watch: those it drops are acknowledged
+/// without running the handler. The filter keeps its state (the last
+/// position passed) per isolate, and starts again with a new session or a
+/// new receiver. It applies as the events arrive, before they wait: one
+/// dropped later as one of the oldest of more than [maxPending] still
+/// counts as passed. It sends no `SignalLost`: the
+/// tracking after the app has ended sends none either.
 abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
   /// Creates the platform.
   NativeTrackingAlways();
@@ -76,6 +86,15 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
   int? _receiver;
   final _jobs = ListQueue<_Job>();
   bool _draining = false;
+
+  /// The filter of the positions of the tracking after the app has ended.
+  var _filterState = PositionFilterState();
+
+  /// Starts the filter again, for a new session in [start]: its positions
+  /// are not compared with those of an earlier session, which may have
+  /// ended far away.
+  @protected
+  void startFilterAgain() => _filterState = PositionFilterState();
 
   @override
   Future<void> setBackgroundHandler(TrackingHandler? handler) async {
@@ -122,6 +141,10 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
     if (wanted && receiver == null) {
       final id = Random.secure().nextInt(1 << 32) + 1;
       _receiver = id;
+      // The bridge sends the events that a previous receiver did not
+      // acknowledge again, which the filter may have passed already: it
+      // starts again.
+      startFilterAgain();
       receiverBridge.startReceiving(id, headless: _headless, onEvent: _onEvent);
     } else if (!wanted && receiver != null) {
       _receiver = null;
@@ -131,11 +154,25 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
 
   void _onEvent(String json) {
     final receiver = _receiver;
-    final (:seq, :event) = decodeEvent(json);
+    final (:seq, :event, :filter, :received) = decodeEvent(json);
     void acknowledge() {
       if (seq != null && receiver != null && _receiver == receiver) {
         receiverBridge.acknowledge(seq);
       }
+    }
+
+    // Filtered in order, as a watch does, with the age at the time the
+    // position arrived on the device; also without a filter, so that the
+    // last position passed is known.
+    if (event is PositionUpdate &&
+        !_filterState.accept(
+          event.position,
+          filter ?? const PositionFilter(),
+          now: received ?? DateTime.now(),
+        )) {
+      // Dropped by the filter of its watch: handled.
+      acknowledge();
+      return;
     }
 
     _enqueue(
@@ -223,26 +260,41 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
 /// Decodes an event of the bridges: a JSON object with `seq` and, for a
 /// position, `lat`, `lng`, `acc` and `time` (milliseconds since 1970, UTC),
 /// and optionally `alt`, `altAcc`, `msl`, `mslAcc`, `speed`, `speedAcc`,
-/// `heading`, `headingAcc`, `mock`, `provider`, `accessory` and `floor`.
-/// A position with values out of range has a null event; it is still
-/// acknowledged.
+/// `heading`, `headingAcc`, `mock`, `provider`, `accessory` and `floor`,
+/// and `filter`: the `WatchSettings.filter` of the watch, an object with
+/// `maxAccuracy`, `maxAge` (microseconds) and `maxSpeed`, each only when
+/// set, with `received`: when the position arrived on the device
+/// (milliseconds since 1970). A position with values out of range has a null
+/// event; it is still acknowledged.
 @visibleForTesting
-({int? seq, LocationEvent? event}) decodeEvent(String json) {
+({int? seq, LocationEvent? event, PositionFilter? filter, DateTime? received})
+decodeEvent(String json) {
+  const none = (seq: null, event: null, filter: null, received: null);
   final Object? parsed;
   try {
     parsed = jsonDecode(json);
   } on FormatException {
-    return (seq: null, event: null);
+    return none;
   }
-  if (parsed is! Map<String, Object?>) return (seq: null, event: null);
+  if (parsed is! Map<String, Object?>) return none;
   final decoded = parsed;
   final seqValue = decoded['seq'];
   final seq = seqValue is num ? seqValue.toInt() : null;
   switch (decoded['type']) {
     case 'serviceDisabled':
-      return (seq: seq, event: const ServiceDisabled());
+      return (
+        seq: seq,
+        event: const ServiceDisabled(),
+        filter: null,
+        received: null,
+      );
     case 'serviceEnabled':
-      return (seq: seq, event: const ServiceEnabled());
+      return (
+        seq: seq,
+        event: const ServiceEnabled(),
+        filter: null,
+        received: null,
+      );
   }
   double? number(String key) {
     final value = decoded[key];
@@ -260,13 +312,13 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
       latitude.abs() > 90 ||
       longitude.abs() > 180 ||
       accuracy < 0) {
-    return (seq: seq, event: null);
+    return (seq: seq, event: null, filter: null, received: null);
   }
   final DateTime timestamp;
   try {
     timestamp = DateTime.fromMillisecondsSinceEpoch(time.round(), isUtc: true);
   } on RangeError {
-    return (seq: seq, event: null);
+    return (seq: seq, event: null, filter: null, received: null);
   }
   final position = Position(
     latitude: latitude,
@@ -292,7 +344,46 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
     },
     floor: number('floor')?.toInt(),
   );
-  return (seq: seq, event: PositionUpdate(position));
+  final receivedValue = number('received');
+  DateTime? received;
+  if (receivedValue != null) {
+    try {
+      received = DateTime.fromMillisecondsSinceEpoch(
+        receivedValue.round(),
+        isUtc: true,
+      );
+    } on RangeError {
+      received = null;
+    }
+  }
+  return (
+    seq: seq,
+    event: PositionUpdate(position),
+    filter: _decodeFilter(decoded['filter']),
+    received: received,
+  );
+}
+
+/// The filter of an event, or null when it has none. Values that are not
+/// positive finite numbers are left out.
+PositionFilter? _decodeFilter(Object? value) {
+  if (value is! Map<String, Object?>) return null;
+  double? positive(String key) {
+    final number = value[key];
+    return number is num && number > 0 && number.isFinite
+        ? number.toDouble()
+        : null;
+  }
+
+  final maxAccuracy = positive('maxAccuracy');
+  final maxAge = positive('maxAge');
+  final maxSpeed = positive('maxSpeed');
+  if (maxAccuracy == null && maxAge == null && maxSpeed == null) return null;
+  return PositionFilter(
+    maxAccuracy: maxAccuracy,
+    maxAge: maxAge == null ? null : Duration(microseconds: maxAge.round()),
+    maxSpeed: maxSpeed,
+  );
 }
 
 /// Decodes how the tracking last ended: a JSON object with

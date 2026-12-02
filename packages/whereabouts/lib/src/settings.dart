@@ -1,6 +1,7 @@
 import 'package:meta/meta.dart';
 
 import 'accuracy.dart';
+import 'position_filter.dart';
 
 /// Settings of `Whereabouts.watch`.
 @immutable
@@ -13,6 +14,7 @@ final class WatchSettings {
     this.interval = const Duration(seconds: 5),
     this.android = const AndroidWatchSettings(),
     this.ios = const IosWatchSettings(),
+    this.filter = const PositionFilter(),
   });
 
   /// How accurate the positions should be.
@@ -46,6 +48,22 @@ final class WatchSettings {
   /// iOS-only settings.
   final IosWatchSettings ios;
 
+  /// Which positions the watch drops before they reach its events: too
+  /// inaccurate, too old, or too far from the last one to be real. The
+  /// default drops none.
+  ///
+  /// The filter runs in Dart, after the platform's own [distanceFilter].
+  /// When it drops every position that comes for 30 seconds, the watch sends
+  /// a `SignalLost`, unless the platform has sent one; the next position it
+  /// passes ends it. Positions come in a row while no more than 30 seconds
+  /// pass between them (on Android, 3 [interval]s if longer, plus
+  /// `AndroidWatchSettings.maxUpdateDelay`). A longer time without
+  /// positions, as with a [distanceFilter] while the device does not move,
+  /// starts a new row: only the platform knows whether positions should
+  /// have come. So positions that come further apart than that, all
+  /// dropped, send no `SignalLost`.
+  final PositionFilter filter;
+
   /// Returns a copy with the given fields replaced.
   WatchSettings copyWith({
     Accuracy? accuracy,
@@ -53,12 +71,14 @@ final class WatchSettings {
     Duration? interval,
     AndroidWatchSettings? android,
     IosWatchSettings? ios,
+    PositionFilter? filter,
   }) => WatchSettings(
     accuracy: accuracy ?? this.accuracy,
     distanceFilter: distanceFilter ?? this.distanceFilter,
     interval: interval ?? this.interval,
     android: android ?? this.android,
     ios: ios ?? this.ios,
+    filter: filter ?? this.filter,
   );
 
   /// Throws an [ArgumentError] if a value is out of range.
@@ -74,6 +94,7 @@ final class WatchSettings {
       throw ArgumentError.value(interval, 'interval', 'must be positive');
     }
     android.validate();
+    filter.validate();
   }
 
   @override
@@ -83,17 +104,18 @@ final class WatchSettings {
       other.distanceFilter == distanceFilter &&
       other.interval == interval &&
       other.android == android &&
-      other.ios == ios;
+      other.ios == ios &&
+      other.filter == filter;
 
   @override
   int get hashCode =>
-      Object.hash(accuracy, distanceFilter, interval, android, ios);
+      Object.hash(accuracy, distanceFilter, interval, android, ios, filter);
 
   @override
   String toString() =>
       'WatchSettings(accuracy: ${accuracy.name}, '
       'distanceFilter: $distanceFilter, interval: $interval, '
-      '$android, $ios)';
+      '$android, $ios, $filter)';
 }
 
 /// Android-only settings of [WatchSettings].

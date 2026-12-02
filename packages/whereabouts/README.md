@@ -177,6 +177,58 @@ back on, also when they were off at the start.
   device has moved that far. The device still determines positions every
   `interval` while it does not move, so raise `interval` to save power.
 
+### Filtering positions
+
+`WatchSettings.filter` drops positions before they reach `events`: too
+inaccurate, too old, or too far from the last one to be real. Each value
+that is set checks one thing; by default nothing is dropped:
+
+```dart
+final watch = Whereabouts.watch(
+  const WatchSettings(
+    filter: PositionFilter(
+      maxAccuracy: 50, // meters
+      maxAge: Duration(seconds: 30),
+      maxSpeed: 70, // meters per second, about 250 km/h
+    ),
+  ),
+);
+```
+
+- `maxAccuracy` drops positions whose `horizontalAccuracy` is larger, as
+  the platform reports it: on Android the radius of 68% confidence, while
+  iOS does not say. With only approximate location allowed, positions are
+  accurate to a kilometer or more, so a smaller `maxAccuracy` drops all of
+  them. Ask for precise location, for example with
+  `grant.location.requestPrecise()` of grant_location, or allow more.
+- `maxAge` drops positions older than that when they arrive, such as the
+  position iOS may already have when a watch starts. On Android, with
+  `maxUpdateDelay`, positions come in batches up to that late: a smaller
+  `maxAge` drops the older positions of each batch.
+- `maxSpeed` drops jumps: positions that would mean moving faster than
+  that from the last position passed, beyond what the accuracies of both
+  allow. A wrong place that lasts a few seconds is dropped as a whole.
+  When dropped positions keep agreeing with each other (at least 3, over
+  at least 10 seconds), the newest one is passed, so a wrong position
+  passed earlier does not hold back the later ones for long.
+
+The filter runs in Dart, so it behaves the same on iOS, Android and with
+`FakeWhereabouts`, and `update` changes it while the watch runs. When it
+drops every position that comes for 30 seconds, the watch sends
+`SignalLost` (unless the platform has sent one). A longer time without
+positions than 30 seconds (on Android, 3 intervals if longer, plus
+`maxUpdateDelay`), as with a `distanceFilter` while the device does not
+move, starts the 30 seconds again: only the platform knows whether
+positions should have come. So with a `distanceFilter`, positions that come
+further apart than that and are all dropped send no `SignalLost`, as the
+platform sends none without positions then. In tests with `fakeAsync`, set
+`FakeWhereabouts.clock` to `clock.now` of package:clock so that `elapse`
+counts.
+
+[`whereabouts_tracking_always`](https://pub.dev/packages/whereabouts_tracking_always)
+applies the filter after the app has ended too from version 0.1.1; 0.1.0
+applies it only while the app runs.
+
 ## Testing
 
 `package:whereabouts/testing.dart` replaces the platform with a fake, so app

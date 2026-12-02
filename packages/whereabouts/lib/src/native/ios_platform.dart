@@ -50,6 +50,11 @@ final class IosWhereaboutsPlatform extends WhereaboutsPlatform {
     invalidAsNone: true,
   );
 
+  /// iOS ignores the interval and delivers no batches: 30 seconds, as its
+  /// own lost signal.
+  @override
+  Duration filterRowGap(WatchSettings settings) => const Duration(seconds: 30);
+
   @override
   PlatformWatch watch(
     WatchSettings settings, {

@@ -34,6 +34,22 @@ abstract class WhereaboutsPlatform {
   /// a limited time to answer it.
   bool get handlesTimeout => false;
 
+  /// The current time, by which `WatchSettings.filter` measures the age of
+  /// positions and when to send its `SignalLost`: wall-clock time, so that
+  /// the time the device sleeps counts too.
+  DateTime now() => DateTime.now();
+
+  /// The longest time between two positions that `WatchSettings.filter`
+  /// drops in a row, for its lost signal: a longer time without positions
+  /// starts a new row. By default, as Android sends positions: 30 seconds or
+  /// 3 intervals, whichever is longer, plus `maxUpdateDelay` for batches.
+  Duration filterRowGap(WatchSettings settings) {
+    const least = Duration(seconds: 30);
+    final intervals = settings.interval * 3;
+    return (intervals > least ? intervals : least) +
+        settings.android.maxUpdateDelay;
+  }
+
   /// Determines a fresh position. A platform that can may return a cached
   /// one no older than [maxAge]. [promptTimeout] is how long the user has to
   /// answer a permission prompt that the platform shows for the request

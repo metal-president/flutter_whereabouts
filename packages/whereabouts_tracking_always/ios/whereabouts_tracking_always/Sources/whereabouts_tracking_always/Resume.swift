@@ -136,9 +136,17 @@ final class Tracker: NSObject, CLLocationManagerDelegate {
       paused = false
       manager.startUpdatingLocation()
     }
+    let filter = config.filterFields
     for location in locations
     where location.horizontalAccuracy >= 0 && CLLocationCoordinate2DIsValid(location.coordinate) {
-      Delivery.shared.enqueue(encode(location))
+      var fields = encode(location)
+      // Applied in Dart before the handler, which measures the age from the
+      // time the position arrived, however long it waits.
+      if let filter {
+        fields["filter"] = filter
+        fields["received"] = (Date().timeIntervalSince1970 * 1000).rounded()
+      }
+      Delivery.shared.enqueue(fields)
     }
     if let last = locations.last { ResumeRegion.update(manager, around: last) }
   }

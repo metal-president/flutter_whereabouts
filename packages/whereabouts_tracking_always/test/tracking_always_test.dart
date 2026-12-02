@@ -105,6 +105,30 @@ void main() {
     await recorder.subscription.cancel();
   });
 
+  test('the filter applies to the stream and to the handler', () async {
+    await TrackingAlways.setBackgroundHandler(_handler);
+    const settings = WatchSettings(filter: PositionFilter(maxAccuracy: 20));
+    final recorder = _Recorder(TrackingAlways.watch(settings));
+    await pumpEventQueue();
+    expect(tracking.activeSessions.single.settings, settings);
+    location
+      ..emit(
+        PositionUpdate(
+          Position(
+            latitude: 35,
+            longitude: 139,
+            horizontalAccuracy: 50,
+            timestamp: DateTime.utc(2026, 12, 2),
+          ),
+        ),
+      )
+      ..emit(PositionUpdate(_position(35.1)));
+    await pumpEventQueue();
+    expect(_handled, [PositionUpdate(_position(35.1))]);
+    expect(recorder.events, _handled);
+    await recorder.subscription.cancel();
+  });
+
   test('without a handler the watch fails as on the devices', () async {
     final recorder = _Recorder(TrackingAlways.watch());
     await pumpEventQueue();

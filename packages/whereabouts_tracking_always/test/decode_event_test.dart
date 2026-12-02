@@ -5,7 +5,7 @@ import 'package:whereabouts_tracking_always/whereabouts_tracking_always.dart';
 
 void main() {
   test('decodes a position with every field', () {
-    final (:seq, :event) = decodeEvent(
+    final (:seq, :event, filter: _, received: _) = decodeEvent(
       '{"seq":3,"lat":35.68,"lng":139.76,"acc":5,"time":1700000000000,'
       '"alt":40.5,"altAcc":3,"msl":2.5,"mslAcc":4,"speed":1.5,"speedAcc":0.5,'
       '"heading":90,"headingAcc":10,"mock":true,"provider":"fused",'
@@ -32,7 +32,7 @@ void main() {
   });
 
   test('a seq that is not a number reads as none', () {
-    final (:seq, :event) = decodeEvent(
+    final (:seq, :event, filter: _, received: _) = decodeEvent(
       '{"seq":"1","lat":1,"lng":2,"acc":3,"time":0}',
     );
     expect(seq, isNull);
@@ -40,7 +40,7 @@ void main() {
   });
 
   test('missing optional fields are null', () {
-    final (:seq, :event) = decodeEvent(
+    final (:seq, :event, filter: _, received: _) = decodeEvent(
       '{"seq":1,"lat":1,"lng":2,"acc":3,"time":0}',
     );
     expect(seq, 1);
@@ -55,22 +55,35 @@ void main() {
     expect(decodeEvent('{"seq":4,"lat":91,"lng":2,"acc":3,"time":0}'), (
       seq: 4,
       event: null,
+      filter: null,
+      received: null,
     ));
     expect(decodeEvent('{"seq":5,"lat":1,"lng":2,"acc":-1,"time":0}'), (
       seq: 5,
       event: null,
+      filter: null,
+      received: null,
     ));
-    expect(decodeEvent('{"seq":6,"lat":1}'), (seq: 6, event: null));
+    expect(decodeEvent('{"seq":6,"lat":1}'), (
+      seq: 6,
+      event: null,
+      filter: null,
+      received: null,
+    ));
   });
 
   test('decodes changes of location services', () {
     expect(decodeEvent('{"seq":7,"type":"serviceDisabled"}'), (
       seq: 7,
       event: const ServiceDisabled(),
+      filter: null,
+      received: null,
     ));
     expect(decodeEvent('{"seq":8,"type":"serviceEnabled"}'), (
       seq: 8,
       event: const ServiceEnabled(),
+      filter: null,
+      received: null,
     ));
   });
 
@@ -88,8 +101,56 @@ void main() {
     expect(decodeEnd('nope'), isNull);
   });
 
+  test('decodes the filter of a position', () {
+    final (:seq, :event, :filter, :received) = decodeEvent(
+      '{"seq":9,"lat":1,"lng":2,"acc":3,"time":0,'
+      '"filter":{"maxAccuracy":50,"maxAge":30000000,"maxSpeed":70.5},'
+      '"received":1700000000000}',
+    );
+    expect(seq, 9);
+    expect(received, DateTime.utc(2023, 11, 14, 22, 13, 20));
+    expect(event, isA<PositionUpdate>());
+    expect(
+      filter,
+      const PositionFilter(
+        maxAccuracy: 50,
+        maxAge: Duration(seconds: 30),
+        maxSpeed: 70.5,
+      ),
+    );
+    expect(
+      decodeEvent(
+        '{"seq":10,"lat":1,"lng":2,"acc":3,"time":0,'
+        '"filter":{"maxSpeed":20}}',
+      ).filter,
+      const PositionFilter(maxSpeed: 20),
+    );
+    // Values out of range are left out; nothing left is no filter.
+    expect(
+      decodeEvent(
+        '{"seq":11,"lat":1,"lng":2,"acc":3,"time":0,'
+        '"filter":{"maxAccuracy":0,"maxAge":-1,"maxSpeed":"fast"}}',
+      ).filter,
+      isNull,
+    );
+    expect(
+      decodeEvent('{"seq":12,"lat":1,"lng":2,"acc":3,"time":0}').filter,
+      isNull,
+    );
+  });
+
   test('malformed messages are ignored', () {
-    expect(decodeEvent('not json'), (seq: null, event: null));
-    expect(decodeEvent('[1,2]'), (seq: null, event: null));
+    expect(decodeEvent('not json'), (
+      seq: null,
+      event: null,
+      filter: null,
+      received: null,
+    ));
+    expect(decodeEvent('[1,2]'), (
+      seq: null,
+      event: null,
+      filter: null,
+      received: null,
+    ));
   });
 }

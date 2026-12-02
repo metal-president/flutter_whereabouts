@@ -1,7 +1,7 @@
 name: whereabouts_tracking
 description: >-
   Background location tracking for Flutter apps on iOS and Android: a foreground service on Android, background location updates on iOS. Built on FFI and JNI, no platform channels.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/metal-president/flutter_whereabouts
 repository: https://github.com/metal-president/flutter_whereabouts/tree/main/packages/whereabouts_tracking
 issue_tracker: https://github.com/metal-president/flutter_whereabouts/issues
@@ -21,7 +21,7 @@ dependencies:
   jni: ^1.2.1
   meta: ^1.16.0
   objective_c: ^9.6.4
-  whereabouts: ^0.3.0
+  whereabouts: ^0.3.1
 
 dev_dependencies:
   flutter_test:

@@ -32,6 +32,7 @@ final class AndroidTrackingAlwaysPlatform extends NativeTrackingAlways {
     AlwaysSettings always, {
     required SessionEndCallback onEnd,
   }) {
+    startFilterAgain();
     dropStaleRequests(android.WhereaboutsTrackingAlwaysBridge.detach);
     final id = _nextId++;
     final engine = currentEngineId();
@@ -70,6 +71,9 @@ final class AndroidTrackingAlwaysPlatform extends NativeTrackingAlways {
         settings.interval.inMilliseconds,
         settings.android.minUpdateInterval?.inMilliseconds ?? -1,
         settings.android.maxUpdateDelay.inMilliseconds,
+        settings.filter.maxAccuracy ?? 0,
+        settings.filter.maxAge?.inMicroseconds ?? 0,
+        settings.filter.maxSpeed ?? 0,
         listener,
       );
     } catch (_) {
@@ -104,6 +108,9 @@ final class _AndroidSession implements TrackingSession {
       settings.interval.inMilliseconds,
       settings.android.minUpdateInterval?.inMilliseconds ?? -1,
       settings.android.maxUpdateDelay.inMilliseconds,
+      settings.filter.maxAccuracy ?? 0,
+      settings.filter.maxAge?.inMicroseconds ?? 0,
+      settings.filter.maxSpeed ?? 0,
     );
   }
 
