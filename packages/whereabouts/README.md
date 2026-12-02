@@ -11,6 +11,18 @@ Location for Flutter apps on iOS, Android and the web, built on FFI and JNI
 - **Testable:** `package:whereabouts/testing.dart` replaces the platform
   with a fake in app tests.
 
+Background tracking, geofencing and geocoding are separate packages:
+
+- [`whereabouts_tracking`](https://pub.dev/packages/whereabouts_tracking):
+  position updates that go on while the app is in the background, with
+  "while using the app" permission.
+- [`whereabouts_tracking_always`](https://pub.dev/packages/whereabouts_tracking_always):
+  tracking that goes on after the app has ended, with "always" permission.
+- [`whereabouts_geofence`](https://pub.dev/packages/whereabouts_geofence):
+  geofencing, with events while the app is not running.
+- [`whereabouts_geocoding`](https://pub.dev/packages/whereabouts_geocoding):
+  forward and reverse geocoding (addresses ↔ coordinates).
+
 > **Status:** 0.3.x. Breaking changes come with a new minor version (0.4.0).
 
 ## Platform support
@@ -226,7 +238,9 @@ settings (`activeWatches`), and records every call (`calls`, `callCount`).
 ### iOS
 
 - Foreground ("when in use") location only: the package does not use the
-  "always" authorization APIs.
+  "always" authorization APIs. For updates in the background, see
+  [`whereabouts_tracking`](https://pub.dev/packages/whereabouts_tracking)
+  and [`whereabouts_tracking_always`](https://pub.dev/packages/whereabouts_tracking_always).
 - iOS can pause updates while the device does not move, but does not resume
   them by itself, so whereabouts keeps updates running by default. With
   `IosWatchSettings(pausesAutomatically: true)`, a pause is reported as
@@ -239,7 +253,9 @@ settings (`activeWatches`), and records every call (`calls`, `callCount`).
 ### Android
 
 - The package declares no foreground service, so it does not keep location
-  running in the background by itself.
+  running in the background by itself. For that, see
+  [`whereabouts_tracking`](https://pub.dev/packages/whereabouts_tracking)
+  and [`whereabouts_tracking_always`](https://pub.dev/packages/whereabouts_tracking_always).
 - `SignalLost` comes when Google Play services reports location unavailable
   for 5 seconds or one interval, whichever is longer, or when the first
   position does not come within 30 seconds. Without Play services, it comes
