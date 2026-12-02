@@ -4,7 +4,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'whereabouts_tracking'
-  s.version          = '0.1.0'
+  s.version          = '0.1.1'
   s.summary          = 'Background location tracking for Flutter apps on iOS and Android.'
   s.description      = <<-DESC
 Background location tracking for Flutter apps on iOS and Android, built on FFI and JNI.

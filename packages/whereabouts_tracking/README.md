@@ -167,8 +167,9 @@ Future<void> stopRecording() async => subscription?.cancel();
 
 The events are those of `Whereabouts.watch`; see
 [whereabouts](https://pub.dev/packages/whereabouts) for the settings and
-the events. `watch.update(settings)` changes the settings while the watch
-runs.
+the events, including `WatchSettings.filter`, which drops inaccurate, old
+or jumping positions. `watch.update(settings)` changes the settings while
+the watch runs.
 
 ### The notification (Android)
 
@@ -411,6 +412,9 @@ service; see [Android](#android-1) below.
   recording for a long time, for example with
   [grant_battery_optimization](https://pub.dev/packages/grant_battery_optimization).
 - From Android 14, the user can dismiss the notification; the watch goes on.
+- Work the app does after receiving positions while the screen is off, such
+  as uploads, may be delayed while the CPU sleeps; to make sure it runs, hand
+  it to Android's WorkManager or similar.
 - Google Play asks apps with a location foreground service to declare its
   use in the Play Console (the foreground service declaration), with a short
   video.

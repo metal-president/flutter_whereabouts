@@ -284,6 +284,36 @@ void main() {
     watch.events.listen((_) {});
     expect(() => watch.events.listen((_) {}), throwsStateError);
   });
+
+  test('the filter of the settings applies to the events', () async {
+    const settings = WatchSettings(filter: PositionFilter(maxAccuracy: 20));
+    final watch = Tracking.watch(settings);
+    final recorder = _Recorder(watch);
+    await pumpEventQueue();
+    expect(location.activeWatches, [settings]);
+    expect(tracking.activeSessions.single.settings, settings);
+    final inaccurate = Position(
+      latitude: 35.68,
+      longitude: 139.76,
+      horizontalAccuracy: 50,
+      timestamp: DateTime.utc(2026, 12, 2),
+    );
+    location
+      ..emit(PositionUpdate(inaccurate))
+      ..emit(PositionUpdate(_position(35.68)));
+    await pumpEventQueue();
+    expect(recorder.events, [PositionUpdate(_position(35.68))]);
+
+    // update changes it for the watch and the session.
+    const none = WatchSettings();
+    await watch.update(none);
+    expect(location.activeWatches, [none]);
+    expect(tracking.activeSessions.single.settings, none);
+    location.emit(PositionUpdate(inaccurate));
+    await pumpEventQueue();
+    expect(recorder.events.last, PositionUpdate(inaccurate));
+    await recorder.subscription.cancel();
+  });
 }
 
 /// A platform whose sessions start once [ready] completes.

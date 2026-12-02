@@ -1,3 +1,11 @@
+## 0.1.1
+
+- Requires whereabouts 0.3.1: `WatchSettings.filter` drops positions before
+  they reach a tracking watch's events, as for `Whereabouts.watch`.
+- The README notes that on Android the app's own work after receiving
+  positions with the screen off, such as uploads, may be delayed while the
+  CPU sleeps.
+
 ## 0.1.0
 
 - First release: `Tracking.watch`, position updates that go on while the app
