@@ -165,10 +165,11 @@ The handler:
   `ArgumentError` for a closure;
 - runs in a separate isolate in the background, without the app's state
   and UI: read what it needs from storage;
-- has about 25 seconds per event. The event is kept until the handler
-  returns, throws, or runs out of time; if the app is ended before that,
-  the event comes again. So handle an event twice without harm, for
-  example by checking its `timestamp`.
+- has about 25 seconds per event. In a background isolate the system
+  gives the app limited time, so events that come together share it. The
+  event is kept until the handler returns, throws, or runs out of time; if
+  the app is ended before that, the event comes again. So handle an event
+  twice without harm, for example by checking its `timestamp`.
 
 Call `setBackgroundHandler` every time the app starts. Events that came
 while no handler was set wait for the first listener of
@@ -317,7 +318,7 @@ try {
 
 `GeofenceUnavailableException.reason` tells why: no geofencing on this
 platform, no Google Play services, a device that cannot monitor regions, or
-location services turned off.
+location services (or, on Android, Google Location Accuracy) turned off.
 
 ## Testing
 
@@ -415,13 +416,19 @@ void main() {
   `capabilities` reports `playServicesUnavailable` and `add` throws
   `GeofenceUnavailableException`.
 - Android drops geofences when the device restarts, when the app is
-  updated, when Google Play services is updated or its data is cleared, and
-  when location is turned off. The package registers them again after a
-  restart, after an update and whenever the app starts. Geofences added
-  again this way do not use `initialTrigger`, and transitions while they
-  were dropped are not reported.
+  updated or force stopped, and when the data of Google Play services is
+  cleared. The package registers them again after a restart, after an
+  update and whenever the app starts. Geofences added again this way do not
+  use `initialTrigger`, and transitions while they were dropped are not
+  reported.
 - With location, or Google Location Accuracy, turned off, adding geofences
-  throws `GeofenceUnavailableException` with `serviceDisabled`.
+  throws `GeofenceUnavailableException` with `serviceDisabled`, and removing
+  them still works. With rotation, geofences it chooses meanwhile are
+  registered with the next add, rotation change or app start. Google's
+  documentation says the system may drop the geofences while location is
+  off; when it reports that, the package registers them again with the next
+  add, rotation change or app start after location is back. If the device
+  restarts while location is off, the same applies.
 - Clearing the app's data removes its geofences.
 
 ### Web

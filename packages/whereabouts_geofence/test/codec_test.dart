@@ -49,6 +49,30 @@ void main() {
     expect(decodeGeofences({'geofences': decoded}), geofences);
   });
 
+  test('a dwell time under a millisecond is rounded up', () {
+    final json = encodeGeofences([
+      Geofence.circle(
+        id: 'a',
+        latitude: 0,
+        longitude: 0,
+        radius: 100,
+        notifyOnEnter: false,
+        notifyOnExit: false,
+        dwell: const Duration(microseconds: 500),
+      ),
+      Geofence.circle(
+        id: 'b',
+        latitude: 0,
+        longitude: 0,
+        radius: 100,
+        dwell: const Duration(microseconds: 1001),
+      ),
+    ]);
+    final decoded = jsonDecode(json) as List;
+    expect((decoded.first as Map)['dwellMillis'], 1);
+    expect((decoded.last as Map)['dwellMillis'], 2);
+  });
+
   test('invalid geofences are dropped', () {
     expect(
       decodeGeofences({

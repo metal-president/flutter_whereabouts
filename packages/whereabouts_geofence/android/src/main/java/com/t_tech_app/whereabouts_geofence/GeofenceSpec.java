@@ -79,7 +79,13 @@ final class GeofenceSpec {
       return null;
     }
     if (!(radius > 0) || Double.isInfinite(radius)) return null;
+    boolean enter = o.optBoolean("enter");
+    boolean exit = o.optBoolean("exit");
     long dwell = o.optLong("dwellMillis", -1);
+    // A geofence reports at least one transition. 0.1.0 stored a dwell time
+    // under a millisecond as none (-1); it was a dwell time. (Dart sends
+    // every geofence with at least one transition.)
+    if (!enter && !exit && dwell <= 0) dwell = 1;
     JSONObject check = o.optJSONObject("exitCheck");
     double margin = check == null ? 0 : check.optDouble("margin", 0);
     long timeout = check == null ? 20_000 : check.optLong("timeoutMillis", 20_000);
@@ -88,8 +94,8 @@ final class GeofenceSpec {
         latitude,
         longitude,
         radius,
-        o.optBoolean("enter"),
-        o.optBoolean("exit"),
+        enter,
+        exit,
         o.optBoolean("initialTrigger"),
         dwell > 0 ? dwell : -1,
         check != null,

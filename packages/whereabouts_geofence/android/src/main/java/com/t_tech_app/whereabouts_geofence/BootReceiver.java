@@ -19,10 +19,10 @@ public final class BootReceiver extends BroadcastReceiver {
     }
     Context app = context.getApplicationContext();
     WhereaboutsGeofenceBridge.init(app);
-    PendingResult result = goAsync();
+    Delivery.Hold hold = Delivery.hold(goAsync()::finish);
     // Then the events kept from before the restart are delivered, with the
     // broadcast kept open while the background isolate handles them.
     GeofenceBackend.registerAgain(
-        app, () -> Delivery.record(app, java.util.Collections.emptyList(), result));
+        app, () -> Delivery.record(app, java.util.Collections.emptyList(), hold));
   }
 }

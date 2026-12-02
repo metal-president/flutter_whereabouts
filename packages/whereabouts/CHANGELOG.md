@@ -1,3 +1,10 @@
+## 0.3.2
+
+- iOS: `SignalLost.since` is the time of the last position also after the
+  updates start again (after `LocationWatch.update`, or once location
+  services are turned back on). It was the time they started again; Android
+  already reported the last position's time.
+
 ## 0.3.1
 
 - `WatchSettings.filter` drops positions before they reach a watch's events:

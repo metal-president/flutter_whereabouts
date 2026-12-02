@@ -323,6 +323,34 @@ public class ResumeTest {
   }
 
   @Test
+  public void locationsThatAreNotFiniteAreDroppedOrLeftOut() throws Exception {
+    Events receiver = new Events();
+    Delivery.addReceiver(1, 7, false, receiver);
+    Location noAccuracy = new Location("gps");
+    noAccuracy.setLatitude(35.1);
+    noAccuracy.setLongitude(139.76);
+    Delivery.enqueue(app, noAccuracy);
+    Location nanLatitude = location(Double.NaN);
+    Delivery.enqueue(app, nanLatitude);
+    Location infiniteAccuracy = location(35.1);
+    infiniteAccuracy.setAccuracy(Float.POSITIVE_INFINITY);
+    Delivery.enqueue(app, infiniteAccuracy);
+    assertEquals(0, receiver.events.size());
+
+    Location partial = location(35.2);
+    partial.setSpeed(Float.NaN);
+    partial.setAltitude(Double.POSITIVE_INFINITY);
+    partial.setBearing(90);
+    Delivery.enqueue(app, partial);
+    assertEquals(1, receiver.events.size());
+    JSONObject event = new JSONObject(receiver.events.get(0));
+    assertEquals(35.2, event.getDouble("lat"), 0);
+    assertFalse(event.has("speed"));
+    assertFalse(event.has("alt"));
+    assertEquals(90, event.getDouble("heading"), 0);
+  }
+
+  @Test
   public void deliveryStartsTheBackgroundIsolateWithoutReceiver() throws Exception {
     ResumeStore.setHandles(app, 11, 22);
     Delivery.enqueue(app, location(35.1));

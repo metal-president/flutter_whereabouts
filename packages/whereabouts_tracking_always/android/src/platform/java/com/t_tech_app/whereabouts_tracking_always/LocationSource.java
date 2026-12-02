@@ -15,12 +15,18 @@ final class LocationSource {
 
   /** Started and stopped updates. */
   interface Updates {
-    void start(@NonNull TrackingConfig config);
+    /** Starts the updates; false when they cannot start (no permission or provider). */
+    boolean start(@NonNull TrackingConfig config);
 
     void stop();
   }
 
-  static Updates create(@NonNull Context context, @NonNull Receiver receiver) {
+  /**
+   * The updates. {@code failed} is for Google Play services, which this
+   * build does not use: {@code start} tells whether they started.
+   */
+  static Updates create(
+      @NonNull Context context, @NonNull Receiver receiver, @NonNull Runnable failed) {
     return new PlatformSource(context, receiver);
   }
 }

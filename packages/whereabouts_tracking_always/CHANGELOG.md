@@ -1,3 +1,28 @@
+## 0.1.2
+
+- iOS: a watch started while location services are off waits for them, as
+  on Android and in whereabouts_tracking. It ended with a
+  `TrackingPermissionException` of `TrackingPermission.always`. If the app
+  does not have "always" once they are turned on, it ends with that error
+  then (or `PermissionMissingException` without any location permission).
+- iOS: when "always" is taken away while the app runs (changed to "while
+  using the app"), the watch ends with a `TrackingPermissionException` of
+  `TrackingPermission.always`, and `lastEnd()` reports
+  `permissionMissing`. It went on until the app ended.
+- iOS: the tracking after the app has ended no longer ends with
+  `permissionMissing` when location services are turned off and on again:
+  the permission is checked again a second later, as for a watch.
+- Android: positions whose coordinates or accuracy are not finite numbers
+  no longer stop the tracking after the app has ended; they are dropped, as
+  for a watch. Other values that are not finite are left out.
+- Android without Google Play services: the tracking after the app has
+  ended uses the network provider when the app has only approximate
+  location, which GPS does not allow.
+- Android: when the tracking after the app has ended cannot get positions
+  at all (no permission or no provider), the service and its notification
+  stop and `lastEnd()` reports `failed`; the next app start or device
+  restart tries again. The service ran on without positions.
+
 ## 0.1.1
 
 - `WatchSettings.filter` (whereabouts 0.3.1) also applies after the app has

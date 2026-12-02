@@ -700,9 +700,33 @@ public final class WhereaboutsTrackingAlwaysBridge {
     Context app = c.getApplicationContext();
     Delivery.loadPending(app, config.persistPending);
     JSONObject filter = config.filterJson();
-    tracker = LocationSource.create(app, location -> Delivery.enqueue(app, location, filter));
-    tracker.start(config);
+    LocationSource.Updates[] started = new LocationSource.Updates[1];
+    LocationSource.Updates updates =
+        LocationSource.create(
+            app,
+            location -> Delivery.enqueue(app, location, filter),
+            () -> {
+              if (tracker != null && tracker == started[0]) trackerFailed(app);
+            });
+    if (!updates.start(config)) {
+      trackerFailed(app);
+      return;
+    }
+    started[0] = updates;
+    tracker = updates;
     ServiceState.start(app, enabled -> Delivery.enqueueServiceChange(app, enabled));
+    updateRunning();
+  }
+
+  /**
+   * The tracking after the app has ended cannot get positions: the service
+   * stops, and the settings stay for the next try (the next app start or
+   * system restart).
+   */
+  private static void trackerFailed(@NonNull Context app) {
+    ResumeStore.recordFailure(app, "failed");
+    stopTracker();
+    refresh();
     updateRunning();
   }
 

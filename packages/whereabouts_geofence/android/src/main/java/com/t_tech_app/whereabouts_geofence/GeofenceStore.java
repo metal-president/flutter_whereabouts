@@ -132,6 +132,43 @@ final class GeofenceStore {
     editor.apply();
   }
 
+  /**
+   * Stores the registered geofences after a change that stopped part way;
+   * {@code boundary}: whether the boundary region, whose center is kept, is
+   * still registered.
+   */
+  void putMonitored(@NonNull Set<String> ids, boolean boundary) {
+    prefs
+        .edit()
+        .putString("monitored", new JSONArray(ids).toString())
+        .putBoolean("boundary", boundary)
+        .apply();
+  }
+
+  /**
+   * Nonzero while what the system has registered is not known (a change
+   * ended after its time, or the system could not be used): then the next
+   * change unregisters everything and registers the chosen geofences again.
+   */
+  long stale() {
+    return prefs.getLong("stale", 0);
+  }
+
+  /** Marks the registrations as not known; returns the new mark. */
+  long markStale() {
+    long mark = stale() + 1;
+    prefs.edit().putLong("stale", mark).apply();
+    return mark;
+  }
+
+  /**
+   * Clears the mark after registering from the start, unless it was marked
+   * again meanwhile.
+   */
+  void clearStale(long mark) {
+    if (stale() == mark) prefs.edit().putLong("stale", 0).apply();
+  }
+
   /** The events not yet acknowledged, oldest first; each has a {@code seq}. */
   @NonNull
   List<JSONObject> events() {

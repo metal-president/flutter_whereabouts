@@ -1,7 +1,7 @@
 name: whereabouts_geofence
 description: >-
   Geofencing for Flutter apps on iOS and Android, with events while the app is not running. Built on FFI and JNI, no platform channels.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/metal-president/flutter_whereabouts
 repository: https://github.com/metal-president/flutter_whereabouts/tree/main/packages/whereabouts_geofence
 issue_tracker: https://github.com/metal-president/flutter_whereabouts/issues

@@ -75,6 +75,15 @@ public class StoreTest {
   }
 
   @Test
+  public void specWithOnlyADwellUnderAMillisecondKeepsIt() throws Exception {
+    // As 0.1.0 stored it: no enter, no exit, and the dwell time lost.
+    GeofenceSpec spec =
+        GeofenceSpec.parse(spec("a").put("enter", false).put("dwellMillis", -1));
+    assertEquals(1, spec.dwellMillis);
+    assertTrue(spec.reports("dwell"));
+  }
+
+  @Test
   public void storeKeepsGeofencesInOrder() throws Exception {
     GeofenceStore store = new GeofenceStore(context);
     assertTrue(store.geofences().isEmpty());

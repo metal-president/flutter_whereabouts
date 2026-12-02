@@ -1,7 +1,9 @@
 package com.t_tech_app.whereabouts_tracking_always;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -54,7 +56,7 @@ final class PlatformSource implements LocationSource.Updates {
 
   @SuppressLint("MissingPermission")
   @Override
-  public void start(@NonNull TrackingConfig config) {
+  public boolean start(@NonNull TrackingConfig config) {
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         String provider =
@@ -79,8 +81,11 @@ final class PlatformSource implements LocationSource.Updates {
             listener,
             Looper.getMainLooper());
       }
+      return true;
     } catch (SecurityException | IllegalArgumentException e) {
-      // No permission or no such provider: nothing to track.
+      // No permission or no such provider (with approximate location only
+      // and no network provider, GPS is refused): nothing to track.
+      return false;
     }
   }
 
@@ -89,10 +94,16 @@ final class PlatformSource implements LocationSource.Updates {
     manager.removeUpdates(listener);
   }
 
+  /**
+   * GPS for high and best accuracy, else the network provider; GPS only with
+   * precise location permission, which it needs.
+   */
   private String provider(int accuracy) {
-    if (accuracy < 3 && manager.getAllProviders().contains(LocationManager.NETWORK_PROVIDER)) {
-      return LocationManager.NETWORK_PROVIDER;
-    }
+    boolean fine =
+        context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED;
+    boolean network = manager.getAllProviders().contains(LocationManager.NETWORK_PROVIDER);
+    if (network && (accuracy < 3 || !fine)) return LocationManager.NETWORK_PROVIDER;
     return LocationManager.GPS_PROVIDER;
   }
 
