@@ -159,7 +159,7 @@ const always = AlwaysSettings(handlerScope: HandlerScope.afterAppEnded);
 
 - **iOS:** when the system ends the app, iOS starts it again in the
   background once the device leaves a 150 m region around its last position,
-  or after a significant location change (a few hundred meters), so there is
+  or after a significant location change (500 m or more), so there is
   a gap before the first position. Updates then go on with the watch's
   settings.
 - **Android:** when the system ends the app, it restarts the foreground
@@ -359,6 +359,8 @@ The limits of whereabouts_tracking apply, and these:
 
 - iOS starts the app again after the system has ended it; after the user
   has swiped it away, iOS may not start it again until the user opens it.
+- iOS starts the app again only while Background App Refresh is on, for
+  the app and for the device. Low Power Mode turns it off.
 - The package monitors one region (150 m around the last position) to start
   the app again sooner. It counts toward the limit of 20 regions per app,
   which whereabouts_geofence and other packages share.
@@ -369,6 +371,9 @@ The limits of whereabouts_tracking apply, and these:
 
 - After the user stops the app from its settings (force stop), nothing
   restarts until the user opens it.
+- When the app targets Android 13 or later and the user restricts its
+  background battery use, the tracking does not resume after the device
+  restarts until the user opens the app.
 - Google Play reviews apps with background location: declare its use in
   the Play Console, with a short video.
 - If the app also runs a watch of whereabouts_tracking at the same time,
