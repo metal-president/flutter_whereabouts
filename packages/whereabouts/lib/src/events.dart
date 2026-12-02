@@ -90,7 +90,8 @@ final class SignalLost extends LocationEvent {
   /// Creates the event.
   SignalLost(DateTime since) : since = since.toUtc();
 
-  /// The time of the last position, in UTC.
+  /// The time of the last position, in UTC. Before the first position it is
+  /// the time the watch started, or that of the event.
   final DateTime since;
 
   @override

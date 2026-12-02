@@ -19,7 +19,8 @@ final class AndroidPlatformWatch implements PlatformWatch {
     required void Function(LocationEvent event) onEvent,
     required void Function(WhereaboutsException error) onError,
   }) : _id = _nextId++,
-       _engine = currentEngineId() {
+       _engine = currentEngineId(),
+       _settings = settings {
     dropStaleRequests(android.WhereaboutsBridge.detach);
     _listener = android.WhereaboutsBridge$ResultListener.implement(
       android.$WhereaboutsBridge$ResultListener(
@@ -71,9 +72,22 @@ final class AndroidPlatformWatch implements PlatformWatch {
   final int _engine;
   bool _ended = false;
 
+  /// The settings last applied.
+  WatchSettings _settings;
+
   @override
   Future<void> update(WatchSettings settings) async {
     if (_ended) return;
+    final previous = _settings;
+    // The filter runs in Dart and Android ignores the iOS settings: a change
+    // of them alone does not request the updates again, which would restart
+    // them. Equal settings do request them again, as after ServiceEnabled.
+    if (settings != previous &&
+        settings.copyWith(filter: previous.filter, ios: previous.ios) ==
+            previous) {
+      _settings = settings;
+      return;
+    }
     android.WhereaboutsBridge.updateWatch(
       _id,
       _engine,
@@ -83,6 +97,7 @@ final class AndroidPlatformWatch implements PlatformWatch {
       settings.android.minUpdateInterval?.inMilliseconds ?? -1,
       settings.android.maxUpdateDelay.inMilliseconds,
     );
+    _settings = settings;
   }
 
   @override

@@ -52,12 +52,22 @@ class _LocationPageState extends State<LocationPage> {
   bool _busy = false;
 
   double _distanceFilter = 0;
+  bool _filter = false;
   LocationWatch? _watch;
   StreamSubscription<LocationEvent>? _subscription;
   final List<String> _events = [];
 
-  WatchSettings get _watchSettings =>
-      WatchSettings(accuracy: _accuracy, distanceFilter: _distanceFilter);
+  WatchSettings get _watchSettings => WatchSettings(
+    accuracy: _accuracy,
+    distanceFilter: _distanceFilter,
+    filter: _filter
+        ? const PositionFilter(
+            maxAccuracy: 50,
+            maxAge: Duration(seconds: 30),
+            maxSpeed: 70,
+          )
+        : const PositionFilter(),
+  );
 
   void _startWatch() {
     final watch = Whereabouts.watch(_watchSettings);
@@ -180,6 +190,15 @@ class _LocationPageState extends State<LocationPage> {
             onChanged: (d) {
               setState(() => _distanceFilter = d!);
               // Applied while the watch runs, without subscribing again.
+              _watch?.update(_watchSettings);
+            },
+          ),
+          SwitchListTile(
+            title: const Text('Filter positions'),
+            subtitle: const Text('Accuracy 50 m, age 30 s, speed 70 m/s'),
+            value: _filter,
+            onChanged: (v) {
+              setState(() => _filter = v);
               _watch?.update(_watchSettings);
             },
           ),

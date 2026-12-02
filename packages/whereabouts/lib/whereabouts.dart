@@ -16,5 +16,6 @@ export 'src/accuracy.dart';
 export 'src/events.dart';
 export 'src/exceptions.dart';
 export 'src/position.dart';
+export 'src/position_filter.dart' show PositionFilter;
 export 'src/settings.dart';
 export 'src/whereabouts_api.dart';

@@ -1,3 +1,19 @@
+## 0.3.1
+
+- `WatchSettings.filter` drops positions before they reach a watch's events:
+  `PositionFilter` with `maxAccuracy` (meters), `maxAge` and `maxSpeed`
+  (meters per second, compared with the last position passed, allowing for
+  both accuracies). It runs in Dart, so iOS, Android and `FakeWhereabouts`
+  behave the same, and `LocationWatch.update` changes it while the watch
+  runs. When it drops every position that comes for 30 seconds, the watch
+  sends `SignalLost`. By default nothing is dropped.
+- `LocationWatch.update` no longer requests the updates again when only
+  settings that the platform does not use change: the filter, and on iOS
+  `interval` and `AndroidWatchSettings`, on Android `IosWatchSettings`.
+  Equal settings still request them again.
+- whereabouts_tracking_always applies the filter after the app has ended
+  too from version 0.1.1; 0.1.0 applies it only while the app runs.
+
 ## 0.3.0
 
 - **Breaking:** requires grant_location 0.3.0 (and grant 0.3.0). Apps that
