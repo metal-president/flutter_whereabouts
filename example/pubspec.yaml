@@ -12,6 +12,8 @@ dependencies:
     sdk: flutter
   material_ui: ^1.11.1
   whereabouts: any
+  whereabouts_tracking: any
+  whereabouts_tracking_always: any
   whereabouts_geocoding: any
   whereabouts_geofence: any
 

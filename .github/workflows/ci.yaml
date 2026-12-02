@@ -295,6 +295,8 @@ jobs:
           grep -q 'whereabouts (' ios/Podfile.lock
           grep -q 'whereabouts_geocoding (' ios/Podfile.lock
           grep -q 'whereabouts_geofence (' ios/Podfile.lock
+          grep -q 'whereabouts_tracking (' ios/Podfile.lock
+          grep -q 'whereabouts_tracking_always (' ios/Podfile.lock
         working-directory: example
 
   # Xcode 27 is a preview image on GitHub; not a required check.
@@ -330,4 +332,6 @@ jobs:
           grep -q 'whereabouts (' ios/Podfile.lock
           grep -q 'whereabouts_geocoding (' ios/Podfile.lock
           grep -q 'whereabouts_geofence (' ios/Podfile.lock
+          grep -q 'whereabouts_tracking (' ios/Podfile.lock
+          grep -q 'whereabouts_tracking_always (' ios/Podfile.lock
         working-directory: example
