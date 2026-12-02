@@ -6,6 +6,10 @@
 	<string>Shows your position in the example.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Reports geofence events in the example, also when it is closed.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

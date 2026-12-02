@@ -49,5 +49,7 @@ Every release of the packages in this repository follows these steps.
    <!-- repo-specific: publish-order -->
    Publish `whereabouts` first; publish the packages built on it only once
    the `whereabouts` version they depend on is visible on pub.dev.
+   In the same way, publish `whereabouts_tracking_always` only after the
+   `whereabouts_tracking` version it depends on is visible.
    <!-- /repo-specific -->
 8. **Tag** each published package: `<package>-vX.Y.Z`.

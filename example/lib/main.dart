@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:whereabouts/whereabouts.dart';
+import 'package:whereabouts_tracking_always/whereabouts_tracking_always.dart';
 import 'package:whereabouts_geofence/whereabouts_geofence.dart';
 
+import 'background_section.dart';
 import 'geocoding_section.dart';
 import 'geofence_section.dart';
 
@@ -11,13 +13,17 @@ import 'geofence_section.dart';
 // the system settings, or from the command line:
 //   iOS simulator:    xcrun simctl privacy booted grant location com.t-tech-app.whereaboutsExample
 //   Android emulator: adb shell pm grant com.t_tech_app.whereabouts_example android.permission.ACCESS_FINE_LOCATION
-// Geofencing also needs location at all times:
+// Geofencing, and tracking that goes on after the app has ended, also need
+// location at all times:
 //   iOS simulator:    xcrun simctl privacy booted grant location-always com.t-tech-app.whereaboutsExample
 //   Android emulator: adb shell pm grant com.t_tech_app.whereabouts_example android.permission.ACCESS_BACKGROUND_LOCATION
+// The notification of the tracking watch needs, on Android 13 and later:
+//   Android emulator: adb shell pm grant com.t_tech_app.whereabouts_example android.permission.POST_NOTIFICATIONS
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Geofencing.setBackgroundHandler(onGeofence);
+  await TrackingAlways.setBackgroundHandler(onBackgroundLocation);
   runApp(const ExampleApp());
 }
 
@@ -187,6 +193,8 @@ class _LocationPageState extends State<LocationPage> {
                   child: const Text('Stop watching'),
                 ),
           for (final e in _events) Text(e, key: ValueKey(e)),
+          const Divider(height: 32),
+          const BackgroundSection(),
           const Divider(height: 32),
           const GeocodingSection(),
           const Divider(height: 32),

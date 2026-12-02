@@ -1,0 +1,78 @@
+import 'package:meta/meta.dart';
+
+/// Which events go to the handler of `TrackingAlways.setBackgroundHandler`,
+/// in [AlwaysSettings.handlerScope].
+enum HandlerScope {
+  /// Every event, while the app runs (the stream gets them too) and after it
+  /// has ended. Store the positions in the handler only, and use the stream
+  /// for the screen. The default, as in whereabouts_geofence.
+  allEvents,
+
+  /// Only the events that no app isolate's watch receives: once the isolate
+  /// that runs the watch has gone (the app has ended, or on Android its
+  /// Flutter engine), including those that reach an app isolate opened again
+  /// while that tracking goes on. While the watch runs, its events go to the
+  /// stream only, so the app stores them itself for as long as its isolate
+  /// runs (also in the background, or with an engine that outlives the
+  /// screen).
+  afterAppEnded,
+}
+
+/// Where the positions that come after the app has ended wait until the
+/// handler has handled them, in [AlwaysSettings.pending].
+enum PendingBuffer {
+  /// In memory only: nothing is written to the device. Positions not yet
+  /// handled are lost if the system ends the app again. The default.
+  memory,
+
+  /// Also on the device, until handled, so that they reach the handler after
+  /// the system has ended the app again. The file is excluded from backups:
+  /// on iOS in `Library/Application Support/whereabouts_tracking_always/`,
+  /// readable after the first unlock; on Android in the app's no-backup
+  /// files. `TrackingAlways.stop` removes it.
+  storage,
+}
+
+/// How a watch of `TrackingAlways` hands its events to the handler. How it
+/// runs in the background is a `TrackingSettings` of whereabouts_tracking,
+/// the position settings a `WatchSettings` of `package:whereabouts`.
+@immutable
+final class AlwaysSettings {
+  /// Creates settings.
+  const AlwaysSettings({
+    this.handlerScope = HandlerScope.allEvents,
+    this.pending = PendingBuffer.memory,
+  });
+
+  /// Which events go to the handler: all of them (the default), or only
+  /// those after the app has ended.
+  final HandlerScope handlerScope;
+
+  /// Where the positions that come after the app has ended wait for the
+  /// handler: in memory (the default), or also on the device. At most 1,000
+  /// wait; beyond that the oldest are dropped.
+  final PendingBuffer pending;
+
+  /// Returns a copy with the given fields replaced.
+  AlwaysSettings copyWith({
+    HandlerScope? handlerScope,
+    PendingBuffer? pending,
+  }) => AlwaysSettings(
+    handlerScope: handlerScope ?? this.handlerScope,
+    pending: pending ?? this.pending,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is AlwaysSettings &&
+      other.handlerScope == handlerScope &&
+      other.pending == pending;
+
+  @override
+  int get hashCode => Object.hash(handlerScope, pending);
+
+  @override
+  String toString() =>
+      'AlwaysSettings(handlerScope: ${handlerScope.name}, '
+      'pending: ${pending.name})';
+}

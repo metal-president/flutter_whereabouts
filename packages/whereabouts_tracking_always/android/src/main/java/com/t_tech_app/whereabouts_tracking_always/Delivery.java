@@ -1,0 +1,415 @@
+package com.t_tech_app.whereabouts_tracking_always;
+
+import android.content.Context;
+import android.location.Location;
+import android.os.Build;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import android.util.Log;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.ByteArrayOutputStream;
+import java.io.FileInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * Sends the positions of the tracking after the app has ended to a Dart
+ * receiver: an app isolate with a handler if there is one, else the
+ * background isolate, which is started for them. Positions wait until
+ * acknowledged (at most {@link #LIMIT}, the oldest are dropped first): in
+ * memory, and with persist also in a file of the app's no-backup files, so that
+ * they reach the handler after the app has ended again. Main thread only.
+ */
+final class Delivery {
+  private Delivery() {}
+
+  /** Starts and stops the background isolate. */
+  interface Background {
+    boolean start(@NonNull Context context, long dispatcher);
+
+    void stop();
+  }
+
+  static final int LIMIT = 1000;
+
+  static Background background = new BackgroundEngine();
+
+  private static final String TAG = "whereabouts_tracking_always";
+  private static final String FILE = "whereabouts_tracking_always_pending.json";
+
+  private static final class Event {
+    final long seq;
+    final String json;
+
+    /** The position without its seq, as kept in the file. */
+    final JSONObject fields;
+
+    Event(long seq, String json, JSONObject fields) {
+      this.seq = seq;
+      this.json = json;
+      this.fields = fields;
+    }
+  }
+
+  private static final class Receiver {
+    final long id;
+    final long engine;
+    final boolean headless;
+    final WhereaboutsTrackingAlwaysBridge.EventListener listener;
+
+    Receiver(
+        long id, long engine, boolean headless, WhereaboutsTrackingAlwaysBridge.EventListener listener) {
+      this.id = id;
+      this.engine = engine;
+      this.headless = headless;
+      this.listener = listener;
+    }
+  }
+
+  private static final ArrayDeque<Event> queue = new ArrayDeque<>();
+  private static final List<Receiver> receivers = new ArrayList<>();
+  private static long nextSeq = 1;
+  @Nullable private static Long current;
+  private static long sentUpTo;
+  private static boolean engineStarted;
+  private static boolean tracking;
+
+  /** Whether the app asked to keep the waiting positions on the device. */
+  private static boolean persist;
+
+  /**
+   * Whether positions read from the device wait: they stay there until handled,
+   * whatever {@link #persist} says now.
+   */
+  private static boolean fromFile;
+
+  private static boolean loaded;
+  private static boolean saveScheduled;
+
+  /**
+   * The events sent to the current receiver and not acknowledged yet; the
+   * receiver acknowledges each one, also those it drops (or it goes away).
+   */
+  private static final Set<Long> inFlight = new HashSet<>();
+
+  @Nullable private static Context context;
+
+  /** Writes the file away from the main thread. */
+  private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
+
+  static void enqueue(@NonNull Context c, @NonNull Location location) {
+    enqueue(c, fields(location));
+  }
+
+  /** Queues that location services were turned on or off. */
+  static void enqueueServiceChange(@NonNull Context c, boolean enabled) {
+    try {
+      enqueue(c, new JSONObject().put("type", enabled ? "serviceEnabled" : "serviceDisabled"));
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static void enqueue(Context c, JSONObject fields) {
+    context = c.getApplicationContext();
+    tracking = true;
+    append(fields);
+    scheduleSave();
+    flush();
+  }
+
+  private static void append(JSONObject fields) {
+    long seq = nextSeq++;
+    try {
+      JSONObject event = new JSONObject(fields.toString()).put("seq", seq);
+      queue.add(new Event(seq, event.toString(), fields));
+    } catch (JSONException e) {
+      return;
+    }
+    // The oldest go; one sent and not acknowledged yet is not waited for.
+    while (queue.size() > LIMIT) inFlight.remove(queue.removeFirst().seq);
+  }
+
+  /**
+   * Queues the positions kept on the device, once per process, and keeps the
+   * waiting ones there from now on if {@code keep}. They go to a receiver once
+   * one is there or the tracking sends the next position; a launch does not
+   * start the background isolate by itself, so that the app isolate can take
+   * them.
+   */
+  static void loadPending(@NonNull Context c, boolean keep) {
+    context = c.getApplicationContext();
+    persist = keep;
+    if (loaded) return;
+    File file = file(c);
+    if (!file.exists()) {
+      loaded = true;
+      return;
+    }
+    try {
+      JSONArray saved = new JSONArray(read(file));
+      for (int i = 0; i < saved.length(); i++) append(saved.getJSONObject(i));
+      fromFile = saved.length() > 0;
+      loaded = true;
+    } catch (IOException | JSONException e) {
+      // Left as it is, and read again later.
+      Log.w(TAG, "Could not read the positions kept on the device.", e);
+    }
+  }
+
+  /** Forgets the waiting positions, also those on the device. */
+  static void clear(@NonNull Context c) {
+    queue.clear();
+    fromFile = false;
+    loaded = true;
+    WRITER.execute(() -> file(c).delete());
+    stopIfDone();
+  }
+
+  private static String read(File file) throws IOException {
+    try (FileInputStream in = new FileInputStream(file)) {
+      ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      byte[] buffer = new byte[8192];
+      for (int n; (n = in.read(buffer)) != -1; ) bytes.write(buffer, 0, n);
+      return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+    }
+  }
+
+  private static File file(Context c) {
+    return new File(c.getNoBackupFilesDir(), FILE);
+  }
+
+  /** Saves the waiting positions within a second, at most once a second. */
+  private static void scheduleSave() {
+    if (saveScheduled) return;
+    saveScheduled = true;
+    WhereaboutsTrackingAlwaysBridge.MAIN.postDelayed(
+        () -> {
+          saveScheduled = false;
+          save();
+        },
+        1000);
+  }
+
+  private static void save() {
+    Context c = context;
+    if (c == null) return;
+    // Never written over before it was read: it may hold positions still.
+    if (!loaded) loadPending(c, persist);
+    if (!loaded) return;
+    if (queue.isEmpty()) fromFile = false;
+    File file = file(c);
+    if (!(persist || fromFile) || queue.isEmpty()) {
+      // Nothing to keep, or not asked to: no file.
+      WRITER.execute(file::delete);
+      return;
+    }
+    JSONArray saved = new JSONArray();
+    for (Event event : queue) saved.put(event.fields);
+    String text = saved.toString();
+    WRITER.execute(() -> write(file, text));
+  }
+
+  private static void write(File file, String text) {
+    File temp = new File(file.getPath() + ".tmp");
+    try (FileOutputStream out = new FileOutputStream(temp)) {
+      out.write(text.getBytes(StandardCharsets.UTF_8));
+    } catch (IOException e) {
+      Log.w(TAG, "Could not keep the positions on the device.", e);
+      return;
+    }
+    if (!temp.renameTo(file)) Log.w(TAG, "Could not keep the positions on the device.");
+  }
+
+  static void addReceiver(
+      long id, long engine, boolean headless, WhereaboutsTrackingAlwaysBridge.EventListener listener) {
+    // The background isolate was stopped before its registration came: its
+    // engine is gone.
+    if (headless && !engineStarted) return;
+    // Not removeReceiver: with no receiver left for a moment, it would start
+    // the background isolate.
+    receivers.removeIf(r -> r.id == id);
+    if (current != null && current == id) receiverGone();
+    receivers.add(new Receiver(id, engine, headless, listener));
+    flush();
+    stopIfDone();
+  }
+
+  static void removeReceiver(long id) {
+    receivers.removeIf(r -> r.id == id);
+    if (current != null && current == id) receiverGone();
+    flush();
+    stopIfDone();
+  }
+
+  static void removeReceivers(long engine) {
+    receivers.removeIf(r -> r.engine == engine);
+    if (current != null && receivers.stream().noneMatch(r -> r.id == current)) receiverGone();
+    flush();
+    stopIfDone();
+  }
+
+  /** The current receiver is gone: its events go to the next one. */
+  private static void receiverGone() {
+    current = null;
+    inFlight.clear();
+  }
+
+  static void acknowledge(long seq) {
+    inFlight.remove(seq);
+    for (Iterator<Event> it = queue.iterator(); it.hasNext(); ) {
+      if (it.next().seq == seq) {
+        it.remove();
+        scheduleSave();
+        break;
+      }
+    }
+    stopIfDone();
+  }
+
+  /** The tracking stopped: the background isolate ends once it is done. */
+  static void trackingEnded() {
+    tracking = false;
+    stopIfDone();
+  }
+
+  private static void flush() {
+    // The current receiver keeps the events while it is there, so that no
+    // event is handled twice; a new one is chosen only when it is gone: an
+    // app isolate with a handler first, else the background isolate.
+    Receiver target = null;
+    for (Receiver r : receivers) {
+      if (current != null && r.id == current) {
+        target = r;
+        break;
+      }
+    }
+    if (target == null) {
+      for (Receiver r : receivers) {
+        if (!r.headless) {
+          target = r;
+          break;
+        }
+        if (target == null) target = r;
+      }
+    }
+    if (target == null) {
+      if (!queue.isEmpty()) startBackground();
+      return;
+    }
+    if (current == null || current != target.id) {
+      current = target.id;
+      sentUpTo = 0;
+      inFlight.clear();
+    }
+    for (Event event : new ArrayList<>(queue)) {
+      if (event.seq <= sentUpTo) continue;
+      sentUpTo = event.seq;
+      inFlight.add(event.seq);
+      target.listener.onEvent(event.json);
+    }
+  }
+
+  private static void startBackground() {
+    Context c = context;
+    if (engineStarted || c == null) return;
+    long dispatcher = ResumeStore.dispatcher(c);
+    if (dispatcher == 0) return;
+    engineStarted = background.start(c, dispatcher);
+  }
+
+  /**
+   * Ends the background isolate once nothing is left for it: no tracking, no
+   * waiting event, and no event it is still handling (a handler that called
+   * stop keeps it until its events are done).
+   */
+  private static void stopIfDone() {
+    if (!engineStarted || tracking || !queue.isEmpty() || !inFlight.isEmpty()) return;
+    engineStarted = false;
+    receivers.removeIf(r -> r.headless);
+    background.stop();
+  }
+
+  /** Forgets everything, for tests. */
+  static void reset() {
+    queue.clear();
+    receivers.clear();
+    nextSeq = 1;
+    current = null;
+    sentUpTo = 0;
+    engineStarted = false;
+    tracking = false;
+    persist = false;
+    fromFile = false;
+    loaded = false;
+    saveScheduled = false;
+    inFlight.clear();
+    context = null;
+  }
+
+  /** Writes the waiting positions now and waits for it, for tests. */
+  static void saveNow() throws Exception {
+    save();
+    WRITER.submit(() -> {}).get();
+  }
+
+  /** The number of queued positions, for tests. */
+  static int queued() {
+    return queue.size();
+  }
+
+  /** A location as the fields of a Dart event, with {@code seq}. */
+  static String encode(@NonNull Location l, long seq) {
+    try {
+      return new JSONObject(fields(l).toString()).put("seq", seq).toString();
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** A location as the fields of a Dart event (see {@code decodeEvent}). */
+  static JSONObject fields(@NonNull Location l) {
+    try {
+      JSONObject o = new JSONObject();
+      o.put("lat", l.getLatitude());
+      o.put("lng", l.getLongitude());
+      o.put("acc", l.hasAccuracy() ? l.getAccuracy() : 0);
+      o.put("time", l.getTime());
+      if (l.hasAltitude()) o.put("alt", l.getAltitude());
+      if (l.hasSpeed()) o.put("speed", l.getSpeed());
+      if (l.hasBearing()) o.put("heading", l.getBearing());
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (l.hasVerticalAccuracy()) o.put("altAcc", l.getVerticalAccuracyMeters());
+        if (l.hasSpeedAccuracy()) o.put("speedAcc", l.getSpeedAccuracyMetersPerSecond());
+        if (l.hasBearingAccuracy()) o.put("headingAcc", l.getBearingAccuracyDegrees());
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        if (l.hasMslAltitude()) o.put("msl", l.getMslAltitudeMeters());
+        if (l.hasMslAltitudeAccuracy()) o.put("mslAcc", l.getMslAltitudeAccuracyMeters());
+      }
+      o.put("mock", isMock(l));
+      o.putOpt("provider", l.getProvider());
+      return o;
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  @SuppressWarnings("deprecation")
+  private static boolean isMock(Location l) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return l.isMock();
+    return l.isFromMockProvider();
+  }
+}

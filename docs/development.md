@@ -18,6 +18,8 @@
 | `packages/whereabouts` | Core package: the location API shared by the other packages. |
 | `packages/whereabouts_geocoding` | Forward and reverse geocoding. Independent of the core package. |
 | `packages/whereabouts_geofence` | Geofencing, with events while the app is not running. Independent of the core package. |
+| `packages/whereabouts_tracking` | Position updates that go on while the app is in the background, with "while using the app" permission. Builds on the core package's watch. |
+| `packages/whereabouts_tracking_always` | Tracking that goes on after the app has ended, with "always" permission. Builds on whereabouts_tracking. |
 | `example` | Example app; CI builds it for Android and iOS. |
 | `tool` | Repository scripts. |
 | `docs` | Development and release notes. |
@@ -37,17 +39,26 @@ fvm flutter pub get
 - No platform channels: iOS code is called through the Objective-C runtime
   with FFI (`package:objective_c`, FFIgen), Android code through JNI
   (`package:jni`, JNIgen). Each plugin's registration class only keeps the
-  native code linked (whereabouts_geofence's also starts the background
-  engine for its handler).
+  native code linked (whereabouts_geofence's and
+  whereabouts_tracking_always's also start the background engine for their
+  handlers).
 - Native code: Swift on iOS (Swift Package Manager and CocoaPods), Java on
   Android (JNIgen reads the Java sources). Objective-C only where Swift
-  cannot be used: whereabouts_geofence's `+load` (Swift forbids `+load`),
-  which must run before any Flutter engine when iOS launches the app in the
-  background.
+  cannot be used: the `+load` of whereabouts_geofence and
+  whereabouts_tracking_always (Swift forbids `+load`), which must run before any
+  Flutter engine when iOS launches the app in the background.
 - Packages declare no runtime permissions and no foreground service in
-  their Android manifests: the app declares what it uses.
+  their Android manifests: the app declares what it uses. The one
+  exceptions are whereabouts_tracking and whereabouts_tracking_always,
+  which declare their location foreground service and the two install-time
+  permissions it needs (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`),
+  so that only apps that use them get them. Like whereabouts_geofence,
+  whereabouts_tracking_always also declares `RECEIVE_BOOT_COMPLETED` and a
+  receiver for it.
 - iOS code uses only the "when in use" location APIs; the "always"
-  authorization APIs are not referenced.
+  authorization APIs are not referenced, except in whereabouts_tracking_always,
+  which reads whether the app has "always" permission and creates a
+  `CLServiceSession` for it, but never asks for it.
 - Each iOS package ships a privacy manifest (`PrivacyInfo.xcprivacy`). The
   packages send no data off the device, so they declare no collected data
   types. A package that uses a required-reason API (such as `UserDefaults`)

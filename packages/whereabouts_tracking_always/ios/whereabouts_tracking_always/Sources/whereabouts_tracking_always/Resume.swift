@@ -1,0 +1,480 @@
+import CoreLocation
+import Foundation
+
+/// What is kept on the device for the tracking after the app has ended: the
+/// settings of a running session (nil when none runs) and the Dart
+/// callback handles. A JSON file in Application Support. Used on
+/// `BackgroundThread` only.
+final class Store {
+  static let shared = Store()
+
+  private struct Contents: Codable {
+    var active: TrackingConfig?
+    var dispatcher: Int64 = 0
+    var handler: Int64 = 0
+    /// Why the tracking last ended, and when (milliseconds).
+    var lastEnd: String?
+    var lastEndTime: Double?
+  }
+
+  private var contents: Contents
+  private let url: URL?
+
+  private init() {
+    let directory = FileManager.default
+      .urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("whereabouts_tracking_always", isDirectory: true)
+    url = directory?.appendingPathComponent("state.json")
+    if let url, let data = try? Data(contentsOf: url),
+      let decoded = try? JSONDecoder().decode(Contents.self, from: data)
+    {
+      contents = decoded
+    } else {
+      contents = Contents()
+    }
+  }
+
+  var active: TrackingConfig? { contents.active }
+  var dispatcher: Int64 { contents.dispatcher }
+  var handler: Int64 { contents.handler }
+
+  func setActive(_ config: TrackingConfig?) {
+    // No tracking after the app has ended: no region to start the app again.
+    if config == nil { ResumeRegion.remove() }
+    guard contents.active != config else { return }
+    contents.active = config
+    // A new watch: the previous end is no longer news.
+    if config != nil { contents.lastEnd = nil }
+    save()
+  }
+
+  /// Why and when the tracking last ended, as JSON, or nil.
+  var lastEndJSON: String? {
+    guard let reason = contents.lastEnd, let time = contents.lastEndTime else { return nil }
+    let object: [String: Any] = ["reason": reason, "time": time]
+    guard let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+
+  /// Records that the tracking ended for [reason] (`stopped`,
+  /// `permissionMissing`, `failed`) and stops the tracking after the app has
+  /// ended.
+  func recordEnd(_ reason: String) {
+    contents.lastEnd = reason
+    contents.lastEndTime = (Date().timeIntervalSince1970 * 1000).rounded()
+    contents.active = nil
+    ResumeRegion.remove()
+    save()
+  }
+
+  func setHandles(dispatcher: Int64, handler: Int64) {
+    contents.dispatcher = dispatcher
+    contents.handler = handler
+    save()
+  }
+
+  private func save() {
+    guard let url, let data = try? JSONEncoder().encode(contents) else { return }
+    try? FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    // Readable after the first unlock, also when iOS starts the app in the
+    // background with the device locked.
+    try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+}
+
+/// The tracking after the app has ended: location updates with the stored
+/// settings, whose positions go to `Delivery`, and significant location
+/// changes, for which iOS starts the app again. Used on `BackgroundThread`
+/// only.
+final class Tracker: NSObject, CLLocationManagerDelegate {
+  private let manager = CLLocationManager()
+  private let config: TrackingConfig
+  private var paused = false
+  private var activitySession: AnyObject?
+  private var serviceSession: AnyObject?
+  private var servicesEnabled = true
+  /// Called when the permission is gone: the tracking cannot go on.
+  private let onPermissionLost: () -> Void
+
+  init(config: TrackingConfig, onPermissionLost: @escaping () -> Void) {
+    self.config = config
+    self.onPermissionLost = onPermissionLost
+  }
+
+  func start() {
+    manager.desiredAccuracy = desiredAccuracy(config.accuracy)
+    manager.distanceFilter =
+      config.distanceFilter > 0 ? config.distanceFilter : kCLDistanceFilterNone
+    manager.activityType = clActivityType(config.activityType)
+    manager.pausesLocationUpdatesAutomatically = config.pausesAutomatically
+    manager.allowsBackgroundLocationUpdates = true
+    manager.showsBackgroundLocationIndicator = config.showsIndicator
+    servicesEnabled = CLLocationManager.locationServicesEnabled()
+    manager.delegate = self
+    manager.startUpdatingLocation()
+    manager.startMonitoringSignificantLocationChanges()
+    if #available(iOS 17.0, *) {
+      activitySession = CLBackgroundActivitySession()
+    }
+    serviceSession = startService(serviceSession, manager.authorizationStatus)
+  }
+
+  func stop() {
+    manager.delegate = nil
+    manager.stopUpdatingLocation()
+    manager.stopMonitoringSignificantLocationChanges()
+    manager.allowsBackgroundLocationUpdates = false
+    endSessions(activitySession, serviceSession)
+    activitySession = nil
+    serviceSession = nil
+  }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    if paused {
+      // A significant change after an automatic pause: start again.
+      paused = false
+      manager.startUpdatingLocation()
+    }
+    for location in locations
+    where location.horizontalAccuracy >= 0 && CLLocationCoordinate2DIsValid(location.coordinate) {
+      Delivery.shared.enqueue(encode(location))
+    }
+    if let last = locations.last { ResumeRegion.update(manager, around: last) }
+  }
+
+  func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {
+    paused = true
+  }
+
+  func locationManagerDidResumeLocationUpdates(_ manager: CLLocationManager) {
+    paused = false
+  }
+
+  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    // Called when the permission or the location services setting changes.
+    let enabled = CLLocationManager.locationServicesEnabled()
+    if enabled != servicesEnabled {
+      servicesEnabled = enabled
+      Delivery.shared.enqueue(["type": enabled ? "serviceEnabled" : "serviceDisabled"])
+    }
+    // With location services off, the authorization reads as missing too.
+    if enabled && manager.authorizationStatus != .authorizedAlways {
+      onPermissionLost()
+      return
+    }
+    serviceSession = startService(serviceSession, manager.authorizationStatus)
+  }
+
+  func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    // Updates go on; a revoked permission comes through the authorization.
+  }
+}
+
+/// A location as the fields of a Dart event (see `decodeEvent`).
+func encode(_ location: CLLocation) -> [String: Any] {
+  var event: [String: Any] = [
+    "lat": location.coordinate.latitude,
+    "lng": location.coordinate.longitude,
+    "acc": location.horizontalAccuracy,
+    "time": (location.timestamp.timeIntervalSince1970 * 1000).rounded(),
+  ]
+  if location.verticalAccuracy >= 0 {
+    event["alt"] = location.ellipsoidalAltitude
+    event["altAcc"] = location.verticalAccuracy
+    event["msl"] = location.altitude
+    event["mslAcc"] = location.verticalAccuracy
+  }
+  if location.speed >= 0 { event["speed"] = location.speed }
+  if location.speedAccuracy >= 0 { event["speedAcc"] = location.speedAccuracy }
+  if location.course >= 0 { event["heading"] = location.course }
+  if location.courseAccuracy >= 0 { event["headingAcc"] = location.courseAccuracy }
+  if let info = location.sourceInformation {
+    event["mock"] = info.isSimulatedBySoftware
+    event["accessory"] = info.isProducedByAccessory
+  }
+  if let floor = location.floor { event["floor"] = floor.level }
+  return event
+}
+
+/// Sends the positions of the tracking after the app has ended to a Dart
+/// receiver: an app isolate with a handler if there is one, else the
+/// background isolate, which is started for them. Positions wait until
+/// acknowledged (at most `limit`, the oldest are dropped first): in memory,
+/// and with `persist` also in a file, so that they reach the handler after
+/// the app has ended again. Used on `BackgroundThread` only.
+final class Delivery {
+  static let shared = Delivery()
+
+  static let limit = 1000
+
+  private struct Receiver {
+    let id: Int
+    let engine: Int
+    let headless: Bool
+    let port: EventPort
+  }
+
+  private struct Event {
+    let seq: Int64
+    let json: String
+    let fields: [String: Any]
+  }
+
+  private var queue: [Event] = []
+  private var nextSeq: Int64 = 1
+  private var receivers: [Receiver] = []
+  /// The receiver the queued events were sent to, and up to which one.
+  private var current: Int?
+  private var sentUpTo: Int64 = 0
+  private var engineStarted = false
+  private var tracking = false
+  private var loaded = false
+  private var saveScheduled = false
+  /// The events sent to the current receiver and not acknowledged yet; the
+  /// receiver acknowledges each one, also those it drops (or it goes away).
+  private var inFlight = Set<Int64>()
+  /// Whether positions read from the device wait: they stay there until
+  /// handled, whatever `persist` says now.
+  private var fromFile = false
+
+  /// Whether waiting positions are kept on the device (`PendingBuffer.storage`).
+  var persist = false
+
+  /// The file of the waiting positions: excluded from backups, readable after
+  /// the first unlock.
+  private lazy var file: URL? = FileManager.default
+    .urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+    .appendingPathComponent("whereabouts_tracking_always", isDirectory: true)
+    .appendingPathComponent("pending.json")
+
+  /// Writes the file away from `BackgroundThread`.
+  private let writer = DispatchQueue(label: "whereabouts_tracking_always.pending")
+
+  func enqueue(_ fields: [String: Any]) {
+    tracking = true
+    append(fields)
+    scheduleSave()
+    flush()
+  }
+
+  private func append(_ fields: [String: Any]) {
+    var event = fields
+    let seq = nextSeq
+    nextSeq += 1
+    event["seq"] = seq
+    guard let data = try? JSONSerialization.data(withJSONObject: event),
+      let json = String(data: data, encoding: .utf8)
+    else { return }
+    queue.append(Event(seq: seq, json: json, fields: fields))
+    if queue.count > Self.limit {
+      // The oldest go; one sent and not acknowledged yet is not waited for.
+      for old in queue.prefix(queue.count - Self.limit) { inFlight.remove(old.seq) }
+      queue.removeFirst(queue.count - Self.limit)
+    }
+  }
+
+  /// Queues the positions kept on the device, once per process. They go to a
+  /// receiver once one is there or the tracking sends the next position; a
+  /// launch does not start the background isolate by itself, so that the app
+  /// isolate can take them. A file that cannot be read yet (before the first
+  /// unlock) is left alone and read again later.
+  func loadPending() {
+    guard !loaded, let file else { return }
+    guard FileManager.default.fileExists(atPath: file.path) else {
+      loaded = true
+      return
+    }
+    guard let data = try? Data(contentsOf: file),
+      let saved = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+    else { return }
+    loaded = true
+    for fields in saved { append(fields) }
+    fromFile = !saved.isEmpty
+  }
+
+  /// Forgets the waiting positions, also those on the device.
+  func clear() {
+    queue.removeAll()
+    fromFile = false
+    loaded = true
+    if let file { writer.async { try? FileManager.default.removeItem(at: file) } }
+    // A handler that is still handling an event (it may have called stop
+    // itself) keeps the background isolate until it is done.
+    stopEngineIfDone()
+  }
+
+  /// Saves the waiting positions within a second, at most once a second.
+  private func scheduleSave() {
+    guard !saveScheduled else { return }
+    saveScheduled = true
+    DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+      BackgroundThread.shared.run {
+        Delivery.shared.saveScheduled = false
+        Delivery.shared.save()
+      }
+    }
+  }
+
+  private func save() {
+    guard let file else { return }
+    // Never written over before it was read: it may hold positions still.
+    if !loaded { loadPending() }
+    guard loaded else { return }
+    if queue.isEmpty { fromFile = false }
+    guard persist || fromFile, !queue.isEmpty else {
+      // Nothing to keep, or not asked to: no file.
+      writer.async { try? FileManager.default.removeItem(at: file) }
+      return
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: queue.map { $0.fields })
+    else { return }
+    writer.async {
+      try? FileManager.default.createDirectory(
+        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try? data.write(
+        to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      // Set again after every write, which replaces the file.
+      var url = file
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try? url.setResourceValues(values)
+    }
+  }
+
+  func addReceiver(_ id: Int, engine: Int, headless: Bool, port: EventPort) {
+    // The background isolate was stopped before its registration came: its
+    // engine is gone.
+    if headless && !engineStarted { return }
+    receivers.removeAll { $0.id == id }
+    if current == id { receiverGone() }
+    receivers.append(Receiver(id: id, engine: engine, headless: headless, port: port))
+    flush()
+    stopEngineIfDone()
+  }
+
+  func removeReceiver(_ id: Int) {
+    receivers.removeAll { $0.id == id }
+    if current == id { receiverGone() }
+    flush()
+    stopEngineIfDone()
+  }
+
+  func removeReceivers(engine: Int) {
+    receivers.removeAll { $0.engine == engine }
+    if let current, !receivers.contains(where: { $0.id == current }) { receiverGone() }
+    flush()
+    stopEngineIfDone()
+  }
+
+  /// The current receiver is gone: its events go to the next one.
+  private func receiverGone() {
+    current = nil
+    inFlight.removeAll()
+  }
+
+  func acknowledge(_ seq: Int64) {
+    inFlight.remove(seq)
+    queue.removeAll { $0.seq == seq }
+    scheduleSave()
+    stopEngineIfDone()
+  }
+
+  /// The tracking stopped: the background isolate ends once it has handled
+  /// what is left.
+  func trackingEnded() {
+    tracking = false
+    stopEngineIfDone()
+  }
+
+  private func flush() {
+    // The current receiver keeps the events while it is there, so that no
+    // event is handled twice; a new one is chosen only when it is gone: an
+    // app isolate with a handler first, else the background isolate.
+    guard
+      let receiver = receivers.first(where: { $0.id == current })
+        ?? receivers.first(where: { !$0.headless }) ?? receivers.first
+    else {
+      if !queue.isEmpty { startEngine() }
+      return
+    }
+    if current != receiver.id {
+      current = receiver.id
+      sentUpTo = 0
+      inFlight.removeAll()
+    }
+    for event in queue where event.seq > sentUpTo {
+      receiver.port.send(event.json)
+      sentUpTo = event.seq
+      inFlight.insert(event.seq)
+    }
+  }
+
+  private func startEngine() {
+    guard !engineStarted, Store.shared.dispatcher != 0 else { return }
+    engineStarted = true
+    let dispatcher = Store.shared.dispatcher
+    DispatchQueue.main.async {
+      let started = WhereaboutsTrackingAlwaysBridge.startBackground?(dispatcher) ?? false
+      if !started {
+        BackgroundThread.shared.run { Delivery.shared.engineStarted = false }
+      }
+    }
+  }
+
+  /// Ends the background isolate once nothing is left for it: no tracking,
+  /// no waiting event, and no event it is still handling (a handler that
+  /// called stop keeps it until its events are done).
+  private func stopEngineIfDone() {
+    guard engineStarted, !tracking, queue.isEmpty, inFlight.isEmpty else { return }
+    engineStarted = false
+    receivers.removeAll { $0.headless }
+    DispatchQueue.main.async { WhereaboutsTrackingAlwaysBridge.stopBackground?() }
+  }
+}
+
+/// One region around the last position, monitored while tracking goes on
+/// after the app has ended: when the device leaves it, iOS starts the app
+/// again, sooner than for a significant location change. Used on
+/// `BackgroundThread` only.
+enum ResumeRegion {
+  static let identifier = "whereabouts_tracking_always:resume"
+
+  /// The radius in meters: the smallest that region monitoring handles
+  /// reliably.
+  static let radius: CLLocationDistance = 150
+
+  /// A manager for removing the region; the monitored regions belong to the
+  /// app, whatever manager started them.
+  private static let manager = CLLocationManager()
+
+  /// The centre of the region, once placed in this process.
+  private static var center: CLLocation?
+
+  /// Moves the region to [location], if it is precise enough for a region of
+  /// this radius (a coarse fix could leave the device outside, where no exit
+  /// comes) and has moved a third of the radius from the current centre.
+  static func update(_ manager: CLLocationManager, around location: CLLocation) {
+    // Not gated on isMonitoringAvailable, which reads false on simulators
+    // that monitor regions: where monitoring is missing, iOS reports a
+    // failure to the delegate and nothing else happens.
+    guard location.horizontalAccuracy >= 0, location.horizontalAccuracy <= radius / 2,
+      CLLocationCoordinate2DIsValid(location.coordinate)
+    else { return }
+    if let center, center.distance(from: location) < radius / 3 { return }
+    center = location
+    let region = CLCircularRegion(
+      center: location.coordinate, radius: radius, identifier: identifier)
+    region.notifyOnEntry = false
+    region.notifyOnExit = true
+    // Replaces the region with the same identifier.
+    manager.startMonitoring(for: region)
+  }
+
+  static func remove() {
+    center = nil
+    for region in manager.monitoredRegions where region.identifier == identifier {
+      manager.stopMonitoring(for: region)
+    }
+  }
+}
