@@ -187,7 +187,7 @@ final watch = Whereabouts.watch(
   the platform reports it: on Android the radius of 68% confidence, while
   iOS does not say. With only approximate location allowed, positions are
   accurate to a kilometer or more, so a smaller `maxAccuracy` drops all of
-  them (with one `SignalLost`). Ask for precise location, for example with
+  them. Ask for precise location, for example with
   `grant.location.requestPrecise()` of grant_location, or allow more.
 - `maxAge` drops positions older than that when they arrive, such as the
   position iOS may already have when a watch starts. On Android, with
@@ -195,9 +195,10 @@ final watch = Whereabouts.watch(
   `maxAge` drops the older positions of each batch.
 - `maxSpeed` drops jumps: positions that would mean moving faster than
   that from the last position passed, beyond what the accuracies of both
-  allow. When two dropped positions in a row agree with each other (the
-  second one dated at least a second later), the second one is passed, so
-  a wrong position passed earlier does not hold back the later ones.
+  allow. A wrong place that lasts a few seconds is dropped as a whole.
+  When dropped positions keep agreeing with each other (at least 3, over
+  at least 10 seconds), the newest one is passed, so a wrong position
+  passed earlier does not hold back the later ones for long.
 
 The filter runs in Dart, so it behaves the same on iOS, Android and with
 `FakeWhereabouts`, and `update` changes it while the watch runs. When it

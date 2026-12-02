@@ -203,6 +203,11 @@ final class LocationWatch {
   /// repeat the one sent.
   bool _droppedSinceSignalLost = false;
 
+  /// Whether a position was dropped since the last one passed: the
+  /// platform dates its [SignalLost] with the last position it delivered,
+  /// which the app did not get.
+  bool _droppedSincePassed = false;
+
   /// The events. A single-subscription stream: listening starts the
   /// updates, cancelling the subscription stops them.
   ///
@@ -265,6 +270,7 @@ final class LocationWatch {
             : position.timestamp;
         final last = _lastPassed;
         if (last == null || dated.isAfter(last)) _lastPassed = dated;
+        _droppedSincePassed = false;
         _resetSignalLost();
       case SignalLost():
         // Already reported: by the filter, or by the platform before the
@@ -274,6 +280,11 @@ final class LocationWatch {
         }
         _signalLost = true;
         _droppedSinceSignalLost = false;
+        if (_droppedSincePassed) {
+          // Dated with the last position the app got.
+          _controller.add(SignalLost(_lastPassed ?? _startedAt!));
+          return;
+        }
       case Paused() || ServiceDisabled():
         break;
       // The updates start again: as on the platform, the next lost signal
@@ -295,6 +306,7 @@ final class LocationWatch {
   /// that the time the device sleeps counts too.
   void _dropped() {
     _droppedSinceSignalLost = true;
+    _droppedSincePassed = true;
     final now = _platform.now();
     final start = _rowStart;
     final last = _rowLast;

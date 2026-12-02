@@ -63,13 +63,15 @@ final class PositionFilter {
   /// lies farther from it than both accuracies allow, and passed otherwise.
   ///
   /// So that a wrong position that was passed (the first one of a watch,
-  /// for example) does not hold back every later one, a position that two
-  /// dropped positions in a row agree on is passed: when the second one is
-  /// dated at least a second after the first and within [maxSpeed] of it,
-  /// it is passed and later positions are compared with it. Positions
-  /// dropped for [maxAccuracy] or [maxAge] in between do not count, and
-  /// neither do positions dated less than a second after the first, such
-  /// as the same position delivered again.
+  /// for example) does not hold back every later one, dropped positions
+  /// that keep agreeing with each other replace it: when at least 3 of
+  /// them in a row, over at least 10 seconds, are each within [maxSpeed]
+  /// of the one before, the newest is passed and later positions are
+  /// compared with it. A wrong place that lasts a few seconds (from Wi-Fi
+  /// or cell towers) is dropped as a whole. Positions dropped for
+  /// [maxAccuracy] or [maxAge] in between do not count, and neither do
+  /// positions dated less than a second after the one before, such as the
+  /// same position delivered again.
   ///
   /// Leave room above the real top speed, for example 70 m/s (250 km/h)
   /// for a car.
@@ -137,15 +139,24 @@ final class PositionFilterState {
   /// The newest position passed.
   Position? _reference;
 
-  /// The last position dropped for its speed, if no position has been
-  /// passed since.
-  Position? _speedDropped;
+  /// The first and the newest of the positions dropped for their speed
+  /// that agree with each other, one after the other, and how many there
+  /// are; null since the last position passed.
+  Position? _runFirst;
+  Position? _runLast;
+  int _runCount = 0;
 
-  /// How much later than a position dropped for its speed the next one
-  /// must be dated to confirm it: iOS delivers a position again a few
-  /// milliseconds later, dated a millisecond later (from significant
-  /// location changes, for example), while fixes come once a second.
-  static const _pairGap = Duration(seconds: 1);
+  /// How much later than the newest of those positions the next one must
+  /// be dated to count: iOS delivers a position again a few milliseconds
+  /// later, dated a millisecond later (from significant location changes,
+  /// for example), while fixes come once a second.
+  static const _runGap = Duration(seconds: 1);
+
+  /// How many positions dropped for their speed must agree, over at least
+  /// [_runSpan], before the newest one is passed: a wrong place (from Wi-Fi
+  /// or cell towers) often lasts a few seconds.
+  static const _runPositions = 3;
+  static const _runSpan = Duration(seconds: 10);
 
   /// Whether [position], arriving at [now], passes [filter]. A position
   /// that passes becomes the one later positions are compared with (unless
@@ -169,36 +180,49 @@ final class PositionFilterState {
     if (maxSpeed != null &&
         reference != null &&
         !_isReachable(reference, position, maxSpeed)) {
-      final dropped = _speedDropped;
-      final later = dropped == null
+      final last = _runLast;
+      final later = last == null
           ? null
-          : position.timestamp.difference(dropped.timestamp);
-      // Dated less than [_pairGap] after the dropped one, such as the same
-      // one delivered again: does not confirm it, and the dropped one stays
-      // so that the next position can.
-      if (later != null && !later.isNegative && later < _pairGap) {
+          : position.timestamp.difference(last.timestamp);
+      // Dated less than [_runGap] after the newest one, such as the same one
+      // delivered again: does not count.
+      if (later != null && !later.isNegative && later < _runGap) {
         return false;
       }
-      // Dated before the dropped one (dated in the future, for example):
-      // replaces it.
-      if (dropped == null ||
+      // Dated before the newest one (dated in the future, for example), or
+      // disagreeing with it: starts the positions again.
+      if (last == null ||
           later!.isNegative ||
-          !_isReachable(dropped, position, maxSpeed)) {
-        _speedDropped = position;
+          !_isReachable(last, position, maxSpeed)) {
+        _runFirst = position;
+        _runLast = position;
+        _runCount = 1;
         return false;
       }
-      // Two positions in a row agree with each other but not with the
-      // reference: the reference was the wrong one.
+      _runLast = position;
+      _runCount++;
+      if (_runCount < _runPositions ||
+          position.timestamp.difference(_runFirst!.timestamp) < _runSpan) {
+        return false;
+      }
+      // The positions agree with each other but not with the reference: the
+      // reference was the wrong one.
       _reference = position;
-      _speedDropped = null;
+      _endRun();
       return true;
     }
-    _speedDropped = null;
+    _endRun();
     if (reference == null ||
         !position.timestamp.isBefore(reference.timestamp)) {
       _reference = position;
     }
     return true;
+  }
+
+  void _endRun() {
+    _runFirst = null;
+    _runLast = null;
+    _runCount = 0;
   }
 
   /// Whether [to] can follow [from] without moving faster than [maxSpeed],

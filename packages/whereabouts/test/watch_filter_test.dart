@@ -474,6 +474,7 @@ void main() {
     });
 
     test('comes again after Resumed or ServiceEnabled', () async {
+      final started = _now;
       final (_, subscription, events) = listen(_accurate);
       await dropFor(const Duration(seconds: 30));
       expect(events, [isA<SignalLost>()]);
@@ -487,11 +488,11 @@ void main() {
         ..emit(const ServiceDisabled())
         ..emit(const ServiceEnabled());
       await pumpEventQueue();
-      // The platform's is passed too after them.
-      final native = SignalLost(DateTime.utc(2026));
-      fake.emit(native);
+      // The platform's is passed too after them, dated with the start: no
+      // position has passed.
+      fake.emit(SignalLost(DateTime.utc(2026)));
       await _elapse(const Duration(minutes: 1));
-      expect(events.last, native);
+      expect(events.last, SignalLost(started));
       await subscription.cancel();
     });
 
@@ -505,6 +506,29 @@ void main() {
       await dropFor(const Duration(seconds: 40));
       expect(events, [PositionUpdate(good), native]);
       await _elapse(const Duration(minutes: 1));
+      await subscription.cancel();
+    });
+
+    test('dates the platform\'s with the last position passed', () async {
+      final (_, subscription, events) = listen(_accurate);
+      final good = _at(secondsAgo: 1);
+      fake.emit(PositionUpdate(good));
+      await dropFor(const Duration(seconds: 20));
+      // The platform dates it with the last position it delivered: dropped.
+      fake.emit(SignalLost(_now));
+      await pumpEventQueue();
+      expect(events, [PositionUpdate(good), SignalLost(good.timestamp)]);
+      await subscription.cancel();
+    });
+
+    test('dates the platform\'s with the start before a position '
+        'passed', () async {
+      final started = _now;
+      final (_, subscription, events) = listen(_accurate);
+      await dropFor(const Duration(seconds: 5));
+      fake.emit(SignalLost(_now));
+      await pumpEventQueue();
+      expect(events, [SignalLost(started)]);
       await subscription.cancel();
     });
 

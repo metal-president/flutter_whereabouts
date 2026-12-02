@@ -159,20 +159,53 @@ void main() {
       expect(accept(_at(north: 110, seconds: 11), filter), isFalse);
     });
 
-    test('two dropped positions that agree replace a wrong reference', () {
+    test('positions that keep agreeing replace a wrong reference after '
+        '10 s', () {
       const filter = PositionFilter(maxSpeed: 10);
-      // A wrong first position, 5 km away.
+      // A wrong first position, 5 km away; then positions once a second.
       expect(accept(_at(north: 5000), filter), isTrue);
-      expect(accept(_at(seconds: 1), filter), isFalse);
-      // Agrees with the dropped one: becomes the reference.
-      expect(accept(_at(north: 5, seconds: 2), filter), isTrue);
-      expect(accept(_at(north: 10, seconds: 3), filter), isTrue);
+      for (var t = 1; t <= 10; t++) {
+        expect(
+          accept(_at(north: t - 1.0, seconds: t.toDouble()), filter),
+          isFalse,
+        );
+      }
+      // The 11th position, 10 s after the first: the reference now.
+      expect(accept(_at(north: 10, seconds: 11), filter), isTrue);
+      expect(accept(_at(north: 11, seconds: 12), filter), isTrue);
       // The wrong place again is a jump now.
-      expect(accept(_at(north: 5000, seconds: 4), filter), isFalse);
+      expect(accept(_at(north: 5000, seconds: 13), filter), isFalse);
     });
 
-    test('two dropped positions that agree replace a reference dated in '
-        'the future', () {
+    test('a wrong place that lasts a few seconds is dropped as a whole', () {
+      const filter = PositionFilter(maxSpeed: 50);
+      for (var t = 0; t <= 3; t++) {
+        expect(
+          accept(_at(north: t.toDouble(), seconds: t.toDouble()), filter),
+          isTrue,
+        );
+      }
+      // 2 km away for 5 s, as Wi-Fi positioning may report.
+      for (var t = 4; t <= 8; t++) {
+        expect(
+          accept(_at(north: 2000, seconds: t.toDouble()), filter),
+          isFalse,
+        );
+      }
+      expect(accept(_at(north: 9, seconds: 9), filter), isTrue);
+    });
+
+    test('with positions 5 s apart, the third one replaces a wrong '
+        'reference', () {
+      const filter = PositionFilter(maxSpeed: 10);
+      expect(accept(_at(north: 5000), filter), isTrue);
+      expect(accept(_at(seconds: 5), filter), isFalse);
+      expect(accept(_at(north: 5, seconds: 10), filter), isFalse);
+      expect(accept(_at(north: 10, seconds: 15), filter), isTrue);
+    });
+
+    test('positions that keep agreeing replace a reference dated in the '
+        'future', () {
       const filter = PositionFilter(maxSpeed: 10);
       // Dated a day ahead: later positions are dated before it.
       expect(
@@ -180,9 +213,10 @@ void main() {
         isTrue,
       );
       expect(accept(_at(north: 20, seconds: 1), filter), isFalse);
-      expect(accept(_at(north: 25, seconds: 2), filter), isTrue);
-      // 15 m less 10 m of accuracies in 2 s: compared with the one at 2 s.
-      expect(accept(_at(north: 40, seconds: 4), filter), isTrue);
+      expect(accept(_at(north: 21, seconds: 6), filter), isFalse);
+      expect(accept(_at(north: 22, seconds: 11), filter), isTrue);
+      // 18 m less 10 m of accuracies in 2 s: compared with the one at 11 s.
+      expect(accept(_at(north: 40, seconds: 13), filter), isTrue);
     });
 
     test('two dropped positions that disagree are both dropped', () {
@@ -194,13 +228,26 @@ void main() {
       expect(accept(_at(north: 20, seconds: 3), filter), isTrue);
     });
 
-    test('a position passed in between ends the pair', () {
+    test('a position that disagrees starts the positions again', () {
+      const filter = PositionFilter(maxSpeed: 10);
+      expect(accept(_at(north: 5000), filter), isTrue);
+      expect(accept(_at(seconds: 1), filter), isFalse);
+      expect(accept(_at(north: 1, seconds: 6), filter), isFalse);
+      expect(accept(_at(north: 3000, seconds: 7), filter), isFalse);
+      // Would be the third over 10 s, but the one before disagrees.
+      expect(accept(_at(north: 2, seconds: 11), filter), isFalse);
+      expect(accept(_at(north: 3, seconds: 16), filter), isFalse);
+      expect(accept(_at(north: 4, seconds: 21), filter), isTrue);
+    });
+
+    test('a position passed in between ends the positions that agree', () {
       const filter = PositionFilter(maxSpeed: 10);
       expect(accept(_at(), filter), isTrue);
       expect(accept(_at(north: 5000, seconds: 1), filter), isFalse);
-      expect(accept(_at(north: 10, seconds: 2), filter), isTrue);
-      // Would agree with the first dropped one, but that pair has ended.
-      expect(accept(_at(north: 5005, seconds: 3), filter), isFalse);
+      expect(accept(_at(north: 5001, seconds: 6), filter), isFalse);
+      expect(accept(_at(north: 10, seconds: 7), filter), isTrue);
+      // Would be the third over 10 s, but a position passed in between.
+      expect(accept(_at(north: 5002, seconds: 11), filter), isFalse);
     });
 
     test('a jump delivered twice does not agree with itself', () {
@@ -215,20 +262,34 @@ void main() {
       expect(accept(_at(north: 10, seconds: 2), filter), isTrue);
     });
 
-    test('a position delivered again a moment later does not confirm a '
-        'jump', () {
+    test('a position delivered again a moment later does not count', () {
       // iOS delivers a position again a few milliseconds later, dated a
       // millisecond later (from significant location changes).
       const filter = PositionFilter(maxSpeed: 50);
       expect(accept(_at(), filter), isTrue);
       expect(accept(_at(north: 2000, seconds: 20), filter), isFalse);
       expect(accept(_at(north: 2000, seconds: 20.001), filter), isFalse);
-      expect(accept(_at(north: 2080, seconds: 21), filter), isFalse);
-      // Within a second, but not the same: no confirmation either.
-      expect(accept(_at(north: 2080, seconds: 21.5), filter), isFalse);
-      expect(accept(_at(north: 2160, seconds: 22), filter), isFalse);
-      // The reference is still the first position.
-      expect(accept(_at(north: 10, seconds: 23), filter), isTrue);
+      // Would be the third over 10 s if the one delivered again counted.
+      expect(accept(_at(north: 2010, seconds: 30), filter), isFalse);
+      expect(accept(_at(north: 2020, seconds: 31), filter), isTrue);
+    });
+
+    test('a jump delivered again and positions faster than maxSpeed pass '
+        'nothing', () {
+      // As at 80 m/s with maxSpeed 50: every position disagrees with the one
+      // before, except one delivered again.
+      const filter = PositionFilter(maxSpeed: 50);
+      expect(accept(_at(), filter), isTrue);
+      for (var t = 1; t <= 60; t++) {
+        expect(
+          accept(_at(north: 80.0 * t, seconds: t.toDouble()), filter),
+          isFalse,
+        );
+        expect(
+          accept(_at(north: 80.0 * t, seconds: t + 0.001), filter),
+          isFalse,
+        );
+      }
     });
 
     test('a dropped position dated in the future is replaced by the next', () {
@@ -244,22 +305,29 @@ void main() {
         isFalse,
       );
       expect(accept(_at(seconds: 1), filter), isFalse);
-      expect(accept(_at(north: 5, seconds: 2), filter), isTrue);
+      expect(accept(_at(north: 5, seconds: 6), filter), isFalse);
+      expect(accept(_at(north: 10, seconds: 11), filter), isTrue);
     });
 
-    test('positions less than a second apart confirm with the first one a '
-        'second later', () {
+    test('positions less than a second after the one before do not '
+        'count', () {
       const filter = PositionFilter(maxSpeed: 10);
       // A wrong first position, 5 km away; then positions twice a second.
       expect(accept(_at(north: 5000), filter), isTrue);
       expect(accept(_at(seconds: 1), filter), isFalse);
       expect(accept(_at(north: 1, seconds: 1.5), filter), isFalse);
-      expect(accept(_at(north: 2, seconds: 2), filter), isTrue);
-      expect(accept(_at(north: 3, seconds: 2.5), filter), isTrue);
+      expect(accept(_at(north: 2, seconds: 2), filter), isFalse);
+      // The third that counts, but only 1.5 s after the first.
+      expect(accept(_at(north: 3, seconds: 2.5), filter), isFalse);
+      expect(accept(_at(north: 4, seconds: 3), filter), isFalse);
+      for (var t = 3.5; t < 11; t += 0.5) {
+        expect(accept(_at(north: t, seconds: t), filter), isFalse);
+      }
+      expect(accept(_at(north: 11, seconds: 11), filter), isTrue);
     });
 
     test('positions dropped for accuracy or age in between do not end the '
-        'pair', () {
+        'positions that agree', () {
       const filter = PositionFilter(
         maxAccuracy: 50,
         maxAge: Duration(minutes: 1),
@@ -278,9 +346,10 @@ void main() {
         ),
         isFalse,
       );
-      // Agrees with the good one dropped before them: the reference now.
-      expect(accept(_at(north: 5, seconds: 4), filter), isTrue);
-      expect(accept(_at(north: 10, seconds: 5), filter), isTrue);
+      expect(accept(_at(north: 5, seconds: 6), filter), isFalse);
+      expect(accept(_at(north: 7, seconds: 7, accuracy: 100), filter), isFalse);
+      expect(accept(_at(north: 10, seconds: 11), filter), isTrue);
+      expect(accept(_at(north: 15, seconds: 12), filter), isTrue);
     });
 
     test('an accuracy that is not a positive number counts as none', () {
