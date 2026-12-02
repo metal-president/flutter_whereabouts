@@ -22,6 +22,8 @@
   at all (no permission or no provider), the service and its notification
   stop and `lastEnd()` reports `failed`; the next app start or device
   restart tries again. The service ran on without positions.
+- README: on iOS, the first positions after the system starts the app again
+  can be coarse; it said they are.
 
 ## 0.1.1
 
