@@ -1,7 +1,7 @@
 name: whereabouts_tracking_always
 description: >-
   Background location tracking for Flutter apps on iOS and Android that goes on after the app has ended, with location permission at all times. FFI and JNI, no platform channels.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/metal-president/flutter_whereabouts
 repository: https://github.com/metal-president/flutter_whereabouts/tree/main/packages/whereabouts_tracking_always
 issue_tracker: https://github.com/metal-president/flutter_whereabouts/issues
@@ -21,7 +21,7 @@ dependencies:
   jni: ^1.2.1
   meta: ^1.16.0
   objective_c: ^9.6.4
-  whereabouts: ^0.3.0
+  whereabouts: ^0.3.1
   whereabouts_tracking: ^0.1.0
 
 dev_dependencies:

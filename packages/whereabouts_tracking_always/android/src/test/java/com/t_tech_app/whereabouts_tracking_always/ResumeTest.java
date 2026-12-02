@@ -93,7 +93,7 @@ public class ResumeTest {
   private static void startResume(long id, long engine, Codes codes) {
     WhereaboutsTrackingAlwaysBridge.start(
         id, engine, "channel", "Channel", "Recording", null, null, 5, false, false, false,
-        4, 10, 3000, -1, 0, codes);
+        4, 10, 3000, -1, 0, 0, 0, 0, codes);
   }
 
   private TrackingAlwaysService runService() {
@@ -148,7 +148,7 @@ public class ResumeTest {
     assertEquals(3000, stored.intervalMillis);
     assertEquals("Recording", stored.notification.title);
 
-    WhereaboutsTrackingAlwaysBridge.update(1, 7, 2, 50, 10000, 2000, 0);
+    WhereaboutsTrackingAlwaysBridge.update(1, 7, 2, 50, 10000, 2000, 0, 0, 0, 0);
     WhereaboutsTrackingAlwaysBridge.updateNotification(
         1, 7, "channel", "Channel", "Recording", "2 km", null, 5, false);
     idle();
@@ -240,7 +240,7 @@ public class ResumeTest {
     startResume(1, 7, new Codes());
     WhereaboutsTrackingAlwaysBridge.start(
         2, 7, "channel", "Channel", "Second", null, null, 6, false, false, false, 1, 0,
-        60000, -1, 0, new Codes());
+        60000, -1, 0, 0, 0, 0, new Codes());
     idle();
     runService();
     assertEquals("Second", ResumeStore.active(app).notification.title);
@@ -501,7 +501,7 @@ public class ResumeTest {
     WhereaboutsTrackingAlwaysBridge.storeHandles(1, 2);
     WhereaboutsTrackingAlwaysBridge.start(
         1, 7, "channel", "Channel", "t", null, null, 5, false, true, true, 3, 0, 5000, -1,
-        0, new Codes());
+        0, 0, 0, 0, new Codes());
     idle();
     assertTrue(ResumeStore.active(app).persistPending);
   }
@@ -531,7 +531,7 @@ public class ResumeTest {
     WhereaboutsTrackingAlwaysBridge.storeHandles(1, 2);
     WhereaboutsTrackingAlwaysBridge.start(
         1, 7, "channel", "Channel", "t", null, null, 5, false, true, false, 3, 0, 5000, -1,
-        0, new Codes());
+        0, 0, 0, 0, new Codes());
     idle();
     runService().onTaskRemoved(new Intent());
     assertEquals(
@@ -541,7 +541,7 @@ public class ResumeTest {
   private static void start(long id, long engine, boolean stopOnTaskRemoved, int accuracy) {
     WhereaboutsTrackingAlwaysBridge.start(
         id, engine, "channel", "Channel", "t", null, null, 5, false, stopOnTaskRemoved, false,
-        accuracy, 0, 5000, -1, 0, new Codes());
+        accuracy, 0, 5000, -1, 0, 0, 0, 0, new Codes());
   }
 
   @Test
@@ -585,7 +585,7 @@ public class ResumeTest {
     idle();
     assertEquals(2, ResumeStore.active(app).accuracy);
     // An update of the older session keeps the newest one's settings.
-    WhereaboutsTrackingAlwaysBridge.update(1, 7, 0, 0, 5000, -1, 0);
+    WhereaboutsTrackingAlwaysBridge.update(1, 7, 0, 0, 5000, -1, 0, 0, 0, 0);
     idle();
     assertEquals(2, ResumeStore.active(app).accuracy);
     // The newest session's engine ends: the older session's settings, as
@@ -716,5 +716,93 @@ public class ResumeTest {
   public void deliveryKeepsAtMostTheLimit() {
     for (int i = 0; i < Delivery.LIMIT + 5; i++) Delivery.enqueue(app, location(35));
     assertEquals(Delivery.LIMIT, Delivery.queued());
+  }
+
+  private static void startWithFilter(long id, long engine) {
+    WhereaboutsTrackingAlwaysBridge.start(
+        id, engine, "channel", "Channel", "t", null, null, 5, false, true, false,
+        3, 0, 5000, -1, 0, 50, 30_000_000L, 70, new Codes());
+  }
+
+  @Test
+  public void theFilterIsStored() throws Exception {
+    grantAlways();
+    WhereaboutsTrackingAlwaysBridge.storeHandles(1, 2);
+    startWithFilter(1, 7);
+    idle();
+    TrackingConfig stored = ResumeStore.active(app);
+    assertEquals(50, stored.maxAccuracy, 0);
+    assertEquals(30_000_000L, stored.maxAgeMicros);
+    assertEquals(70, stored.maxSpeed, 0);
+    JSONObject filter = stored.filterJson();
+    assertEquals(50, filter.getDouble("maxAccuracy"), 0);
+    assertEquals(30_000_000L, filter.getLong("maxAge"));
+    assertEquals(70, filter.getDouble("maxSpeed"), 0);
+    TrackingConfig read = TrackingConfig.fromJson(stored.toJson());
+    assertEquals(70, read.maxSpeed, 0);
+
+    // An update changes the filter.
+    WhereaboutsTrackingAlwaysBridge.update(1, 7, 3, 0, 5000, -1, 0, 0, 0, 20);
+    idle();
+    stored = ResumeStore.active(app);
+    assertEquals(0, stored.maxAccuracy, 0);
+    assertEquals(0, stored.maxAgeMicros);
+    assertEquals(20, stored.maxSpeed, 0);
+    filter = stored.filterJson();
+    assertFalse(filter.has("maxAccuracy"));
+    assertFalse(filter.has("maxAge"));
+    assertEquals(20, filter.getDouble("maxSpeed"), 0);
+
+    WhereaboutsTrackingAlwaysBridge.update(1, 7, 3, 0, 5000, -1, 0, 0, 0, 0);
+    idle();
+    assertNull(ResumeStore.active(app).filterJson());
+  }
+
+  @Test
+  public void settingsStoredWithoutFilterReadAsNone() throws Exception {
+    JSONObject json =
+        new JSONObject(
+            new TrackingConfig(
+                    3,
+                    0,
+                    5000,
+                    -1,
+                    0,
+                    new NotificationSpec(9, false, null, null, null, null, null),
+                    false)
+                .toJson());
+    json.remove("maxAccuracy");
+    json.remove("maxAge");
+    json.remove("maxSpeed");
+    TrackingConfig read = TrackingConfig.fromJson(json.toString());
+    assertNull(read.filterJson());
+  }
+
+  @Test
+  public void deliveryAddsTheFilterToThePositions() throws Exception {
+    ResumeStore.setHandles(app, 11, 22);
+    Events events = new Events();
+    Delivery.addReceiver(1, 7, false, events);
+    Delivery.enqueue(app, location(35.1), new JSONObject().put("maxSpeed", 20));
+    Delivery.enqueue(app, location(35.2), null);
+    assertEquals(2, events.events.size());
+    JSONObject first = new JSONObject(events.events.get(0));
+    assertEquals(20, first.getJSONObject("filter").getDouble("maxSpeed"), 0);
+    assertTrue(first.has("received"));
+    assertFalse(new JSONObject(events.events.get(1)).has("filter"));
+  }
+
+  @Test
+  public void aLocationWithoutAccuracyIsDropped() {
+    ResumeStore.setHandles(app, 11, 22);
+    Events events = new Events();
+    Delivery.addReceiver(1, 7, false, events);
+    Location l = new Location("gps");
+    l.setLatitude(35);
+    l.setLongitude(139.76);
+    l.setTime(1_700_000_000_000L);
+    Delivery.enqueue(app, l);
+    assertEquals(0, Delivery.queued());
+    assertTrue(events.events.isEmpty());
   }
 }

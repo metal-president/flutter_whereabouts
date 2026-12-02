@@ -396,7 +396,7 @@ extension type WhereaboutsTrackingAlwaysBridge._(jni$_.JObject _$this)
       $WhereaboutsTrackingAlwaysBridge$Type$();
   static final _id_start = _class.staticMethodId(
     r'start',
-    r'(JJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZZZIDJJJLcom/t_tech_app/whereabouts_tracking_always/WhereaboutsTrackingAlwaysBridge$Listener;)V',
+    r'(JJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZZZIDJJJDJDLcom/t_tech_app/whereabouts_tracking_always/WhereaboutsTrackingAlwaysBridge$Listener;)V',
   );
 
   static final _start =
@@ -423,6 +423,9 @@ extension type WhereaboutsTrackingAlwaysBridge._(jni$_.JObject _$this)
                     jni$_.Int64,
                     jni$_.Int64,
                     jni$_.Int64,
+                    jni$_.Double,
+                    jni$_.Int64,
+                    jni$_.Double,
                     jni$_.Pointer<jni$_.Void>,
                   )
                 >,
@@ -449,11 +452,14 @@ extension type WhereaboutsTrackingAlwaysBridge._(jni$_.JObject _$this)
               core$_.int,
               core$_.int,
               core$_.int,
+              core$_.double,
+              core$_.int,
+              core$_.double,
               jni$_.Pointer<jni$_.Void>,
             )
           >();
 
-  /// from: `static public void start(long id, long engine, java.lang.String channelId, java.lang.String channelName, java.lang.String title, java.lang.String text, java.lang.String icon, int notificationId, boolean existing, boolean stopOnTaskRemoved, boolean persistPending, int accuracy, double distanceFilter, long intervalMillis, long minIntervalMillis, long maxDelayMillis, com.t_tech_app.whereabouts_tracking_always.WhereaboutsTrackingAlwaysBridge$Listener listener)`
+  /// from: `static public void start(long id, long engine, java.lang.String channelId, java.lang.String channelName, java.lang.String title, java.lang.String text, java.lang.String icon, int notificationId, boolean existing, boolean stopOnTaskRemoved, boolean persistPending, int accuracy, double distanceFilter, long intervalMillis, long minIntervalMillis, long maxDelayMillis, double maxAccuracy, long maxAgeMicros, double maxSpeed, com.t_tech_app.whereabouts_tracking_always.WhereaboutsTrackingAlwaysBridge$Listener listener)`
   ///
   /// Starts session {@code id} of {@code engine}: the answer goes to {@code
   /// listener}. Each isolate numbers its own sessions, so a session is known by
@@ -469,6 +475,10 @@ extension type WhereaboutsTrackingAlwaysBridge._(jni$_.JObject _$this)
   ///@param accuracy 0 lowest, 1 low, 2 balanced, 3 high, 4 best: the position
   ///     settings are stored for the tracking after the app has ended.
   ///@param minIntervalMillis -1 for the default.
+  ///@param maxAccuracy the position filter, applied in Dart to the positions
+  ///     of the tracking after the app has ended: meters, 0 for no limit.
+  ///@param maxAgeMicros microseconds, 0 for no limit.
+  ///@param maxSpeed meters per second, 0 for no limit.
   static void start(
     core$_.int id,
     core$_.int engine,
@@ -486,6 +496,9 @@ extension type WhereaboutsTrackingAlwaysBridge._(jni$_.JObject _$this)
     core$_.int intervalMillis,
     core$_.int minIntervalMillis,
     core$_.int maxDelayMillis,
+    core$_.double maxAccuracy,
+    core$_.int maxAgeMicros,
+    core$_.double maxSpeed,
     WhereaboutsTrackingAlwaysBridge$Listener listener,
   ) {
     final _$$classRef = _class.reference;
@@ -514,11 +527,14 @@ extension type WhereaboutsTrackingAlwaysBridge._(jni$_.JObject _$this)
       intervalMillis,
       minIntervalMillis,
       maxDelayMillis,
+      maxAccuracy,
+      maxAgeMicros,
+      maxSpeed,
       _$listener.pointer,
     ).check();
   }
 
-  static final _id_update = _class.staticMethodId(r'update', r'(JJIDJJJ)V');
+  static final _id_update = _class.staticMethodId(r'update', r'(JJIDJJJDJD)V');
 
   static final _update =
       jni$_.ProtectedJniExtensions.lookup<
@@ -535,6 +551,9 @@ extension type WhereaboutsTrackingAlwaysBridge._(jni$_.JObject _$this)
                     jni$_.Int64,
                     jni$_.Int64,
                     jni$_.Int64,
+                    jni$_.Double,
+                    jni$_.Int64,
+                    jni$_.Double,
                   )
                 >,
               )
@@ -551,12 +570,15 @@ extension type WhereaboutsTrackingAlwaysBridge._(jni$_.JObject _$this)
               core$_.int,
               core$_.int,
               core$_.int,
+              core$_.double,
+              core$_.int,
+              core$_.double,
             )
           >();
 
-  /// from: `static public void update(long id, long engine, int accuracy, double distanceFilter, long intervalMillis, long minIntervalMillis, long maxDelayMillis)`
+  /// from: `static public void update(long id, long engine, int accuracy, double distanceFilter, long intervalMillis, long minIntervalMillis, long maxDelayMillis, double maxAccuracy, long maxAgeMicros, double maxSpeed)`
   ///
-  /// Applies new position settings to session {@code id} of {@code engine}.
+  /// Applies new position settings and a new position filter (as in \#start) to session {@code id} of {@code engine}.
   static void update(
     core$_.int id,
     core$_.int engine,
@@ -565,6 +587,9 @@ extension type WhereaboutsTrackingAlwaysBridge._(jni$_.JObject _$this)
     core$_.int intervalMillis,
     core$_.int minIntervalMillis,
     core$_.int maxDelayMillis,
+    core$_.double maxAccuracy,
+    core$_.int maxAgeMicros,
+    core$_.double maxSpeed,
   ) {
     final _$$classRef = _class.reference;
     _update(
@@ -577,6 +602,9 @@ extension type WhereaboutsTrackingAlwaysBridge._(jni$_.JObject _$this)
       intervalMillis,
       minIntervalMillis,
       maxDelayMillis,
+      maxAccuracy,
+      maxAgeMicros,
+      maxSpeed,
     ).check();
   }
 

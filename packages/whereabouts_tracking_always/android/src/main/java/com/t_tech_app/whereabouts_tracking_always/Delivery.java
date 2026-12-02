@@ -110,7 +110,27 @@ final class Delivery {
   private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
 
   static void enqueue(@NonNull Context c, @NonNull Location location) {
-    enqueue(c, fields(location));
+    enqueue(c, location, null);
+  }
+
+  /**
+   * Queues {@code location}, with the position filter that Dart applies to it
+   * ({@link TrackingConfig#filterJson}), if any, and the time it arrived, from
+   * which the filter measures its age however long it waits. A location
+   * without an accuracy is not valid and is dropped, as for a watch.
+   */
+  static void enqueue(
+      @NonNull Context c, @NonNull Location location, @Nullable JSONObject filter) {
+    if (!location.hasAccuracy()) return;
+    JSONObject fields = fields(location);
+    if (filter != null) {
+      try {
+        fields.put("filter", filter).put("received", System.currentTimeMillis());
+      } catch (JSONException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+    enqueue(c, fields);
   }
 
   /** Queues that location services were turned on or off. */
@@ -385,7 +405,7 @@ final class Delivery {
       JSONObject o = new JSONObject();
       o.put("lat", l.getLatitude());
       o.put("lng", l.getLongitude());
-      o.put("acc", l.hasAccuracy() ? l.getAccuracy() : 0);
+      o.put("acc", l.getAccuracy());
       o.put("time", l.getTime());
       if (l.hasAltitude()) o.put("alt", l.getAltitude());
       if (l.hasSpeed()) o.put("speed", l.getSpeed());

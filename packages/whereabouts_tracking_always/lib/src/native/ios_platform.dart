@@ -36,6 +36,7 @@ final class IosTrackingAlwaysPlatform extends NativeTrackingAlways {
     AlwaysSettings always, {
     required SessionEndCallback onEnd,
   }) {
+    startFilterAgain();
     dropStaleRequests(ios.WhereaboutsTrackingAlwaysBridge.detach);
     final id = _nextId++;
     final engine = currentEngineId();
@@ -59,6 +60,9 @@ final class IosTrackingAlwaysPlatform extends NativeTrackingAlways {
         pausesAutomatically: settings.ios.pausesAutomatically,
         showsIndicator: tracking.ios.showsIndicator,
         persistPending: always.pending == PendingBuffer.storage,
+        maxAccuracy: settings.filter.maxAccuracy ?? 0,
+        maxAge: settings.filter.maxAge?.inMicroseconds ?? 0,
+        maxSpeed: settings.filter.maxSpeed ?? 0,
         port: port.sendPort.nativePort,
         post: _post,
       );
@@ -90,6 +94,9 @@ final class _IosSession implements TrackingSession {
       distanceFilter: settings.distanceFilter,
       activityType: settings.ios.activityType.index,
       pausesAutomatically: settings.ios.pausesAutomatically,
+      maxAccuracy: settings.filter.maxAccuracy ?? 0,
+      maxAge: settings.filter.maxAge?.inMicroseconds ?? 0,
+      maxSpeed: settings.filter.maxSpeed ?? 0,
     );
   }
 
