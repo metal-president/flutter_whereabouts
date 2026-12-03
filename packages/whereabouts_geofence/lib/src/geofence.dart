@@ -175,7 +175,9 @@ sealed class Geofence {
   final bool initialTrigger;
 
   /// How long the device must stay inside before a dwell event (Android
-  /// only), or null for no dwell events.
+  /// only), or null for no dwell events. Kept in whole milliseconds, rounded
+  /// up, so `Geofencing.registered` returns a dwell time under a millisecond
+  /// as 1 ms.
   final Duration? dwell;
 
   /// How an exit is checked before it is reported.
@@ -396,7 +398,8 @@ enum GeofenceUnavailableReason {
   /// The device cannot monitor regions.
   notSupportedByDevice,
 
-  /// Location services are turned off.
+  /// Location services are turned off, or, on Android, Google Location
+  /// Accuracy is turned off.
   serviceDisabled,
 }
 

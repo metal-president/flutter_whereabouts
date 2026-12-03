@@ -1,6 +1,7 @@
 package com.t_tech_app.whereabouts_geofence;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
@@ -8,6 +9,7 @@ import static org.robolectric.Shadows.shadowOf;
 import android.Manifest;
 import android.app.Application;
 import android.content.Context;
+import android.location.LocationManager;
 import android.os.Build;
 import android.os.Looper;
 import java.util.ArrayList;
@@ -65,6 +67,40 @@ public class BridgeTest {
   public void beforeAndroid10FineLocationIsEnough() {
     shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION);
     assertNull(WhereaboutsGeofenceBridge.missingPermission(app));
+  }
+
+  @Test
+  public void serviceNeedsLocationAndTheNetworkProvider() {
+    LocationManager manager = (LocationManager) app.getSystemService(Context.LOCATION_SERVICE);
+    shadowOf(manager).setLocationEnabled(true);
+    shadowOf(manager).setProviderEnabled(LocationManager.GPS_PROVIDER, true);
+    shadowOf(manager).setProviderEnabled(LocationManager.NETWORK_PROVIDER, true);
+    assertTrue(WhereaboutsGeofenceBridge.serviceEnabled(app));
+    // Google Location Accuracy off.
+    shadowOf(manager).setProviderEnabled(LocationManager.NETWORK_PROVIDER, false);
+    assertFalse(WhereaboutsGeofenceBridge.serviceEnabled(app));
+    shadowOf(manager).setProviderEnabled(LocationManager.NETWORK_PROVIDER, true);
+    shadowOf(manager).setLocationEnabled(false);
+    assertFalse(WhereaboutsGeofenceBridge.serviceEnabled(app));
+  }
+
+  @Test
+  @Config(sdk = Build.VERSION_CODES.O)
+  public void beforeAndroid9DeviceOnlyModeIsOff() {
+    LocationManager manager = (LocationManager) app.getSystemService(Context.LOCATION_SERVICE);
+    shadowOf(manager).setProviderEnabled(LocationManager.GPS_PROVIDER, true);
+    shadowOf(manager).setProviderEnabled(LocationManager.NETWORK_PROVIDER, true);
+    assertTrue(WhereaboutsGeofenceBridge.serviceEnabled(app));
+    shadowOf(manager).setProviderEnabled(LocationManager.NETWORK_PROVIDER, false);
+    assertFalse(WhereaboutsGeofenceBridge.serviceEnabled(app));
+  }
+
+  @Test
+  public void withoutANetworkProviderLocationIsEnough() {
+    LocationManager manager = (LocationManager) app.getSystemService(Context.LOCATION_SERVICE);
+    shadowOf(manager).setLocationEnabled(true);
+    shadowOf(manager).removeProvider(LocationManager.NETWORK_PROVIDER);
+    assertTrue(WhereaboutsGeofenceBridge.serviceEnabled(app));
   }
 
   @Test

@@ -7,8 +7,9 @@ import io.flutter.embedding.engine.plugins.FlutterPlugin;
  * Registration entry point required by Flutter. Dart calls {@link
  * WhereaboutsGeofenceBridge} through JNI, not a platform channel; the plugin
  * hands it the application context and, once per process, registers the
- * stored geofences again (the system drops them when Google Play services is
- * updated or its data is cleared, and when location is turned off).
+ * stored geofences again (the system drops them when the app is updated or
+ * force stopped, and when the data of Google Play services is cleared; it may
+ * when location is turned off).
  */
 public final class WhereaboutsGeofencePlugin implements FlutterPlugin {
   /**

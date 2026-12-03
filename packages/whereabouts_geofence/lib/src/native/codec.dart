@@ -38,7 +38,11 @@ String encodeGeofences(List<Geofence> geofences) => jsonEncode([
         'enter': g.notifyOnEnter,
         'exit': g.notifyOnExit,
         'initialTrigger': g.initialTrigger,
-        'dwellMillis': g.dwell?.inMilliseconds ?? -1,
+        // Rounded up: a dwell time under a millisecond stays a dwell time.
+        'dwellMillis': switch (g.dwell) {
+          final dwell? => (dwell.inMicroseconds + 999) ~/ 1000,
+          null => -1,
+        },
         'exitCheck': g.exitCheck.enabled
             ? {
                 'margin': g.exitCheck.margin,

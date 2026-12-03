@@ -96,6 +96,8 @@ final class Tracker: NSObject, CLLocationManagerDelegate {
   private var servicesEnabled = true
   /// Called when the permission is gone: the tracking cannot go on.
   private let onPermissionLost: () -> Void
+  /// Checks the permission again a second after it read as missing.
+  private var permissionCheck: Timer?
 
   init(config: TrackingConfig, onPermissionLost: @escaping () -> Void) {
     self.config = config
@@ -121,6 +123,8 @@ final class Tracker: NSObject, CLLocationManagerDelegate {
   }
 
   func stop() {
+    permissionCheck?.invalidate()
+    permissionCheck = nil
     manager.delegate = nil
     manager.stopUpdatingLocation()
     manager.stopMonitoringSignificantLocationChanges()
@@ -167,11 +171,32 @@ final class Tracker: NSObject, CLLocationManagerDelegate {
       Delivery.shared.enqueue(["type": enabled ? "serviceEnabled" : "serviceDisabled"])
     }
     // With location services off, the authorization reads as missing too.
-    if enabled && manager.authorizationStatus != .authorizedAlways {
-      onPermissionLost()
+    // Right after they are turned on it may also, for a moment: checked
+    // again a second later, as for a watch.
+    if permissionMissing {
+      checkPermission()
       return
     }
     serviceSession = startService(serviceSession, manager.authorizationStatus)
+  }
+
+  private func checkPermission() {
+    guard permissionCheck == nil else { return }
+    let timer = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
+      guard let self else { return }
+      self.permissionCheck = nil
+      if self.permissionMissing {
+        self.onPermissionLost()
+      } else {
+        self.serviceSession = startService(self.serviceSession, self.manager.authorizationStatus)
+      }
+    }
+    RunLoop.current.add(timer, forMode: .default)
+    permissionCheck = timer
+  }
+
+  private var permissionMissing: Bool {
+    CLLocationManager.locationServicesEnabled() && manager.authorizationStatus != .authorizedAlways
   }
 
   func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

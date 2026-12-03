@@ -519,7 +519,8 @@ final class WatchSession: NSObject, CLLocationManagerDelegate {
   /// When the last position arrived (or updates started): the lost signal
   /// is measured from it, since a cached position can carry an old time.
   private var lastReceived = Date()
-  /// The time of the last position, which a lost signal reports.
+  /// The time of the last position (or when the watch started), which a
+  /// lost signal reports. Kept when the updates start again.
   private var lastPosition = Date()
   private var timer: Timer?
   /// Checks the permission again shortly before ending the watch.
@@ -572,7 +573,6 @@ final class WatchSession: NSObject, CLLocationManagerDelegate {
   private func begin() {
     updating = true
     lastReceived = Date()
-    lastPosition = lastReceived
     manager.startUpdatingLocation()
     restartTimer()
   }

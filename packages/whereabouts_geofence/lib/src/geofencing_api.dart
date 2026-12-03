@@ -73,7 +73,10 @@ abstract final class Geofencing {
 
   /// Sets how geofences beyond the system's limit are handled, for this app
   /// from now on (the setting is kept), and chooses the monitored geofences
-  /// again. [GeofenceRotation.nearest] by default.
+  /// again. [GeofenceRotation.nearest] by default. On Android, while
+  /// location, Google Location Accuracy or the permission is off, the
+  /// setting is kept and the geofences are chosen with the next add,
+  /// rotation change or app start.
   ///
   /// Throws [GeofenceLimitException] for [GeofenceRotation.none] when more
   /// geofences are registered than the system allows; the setting stays.

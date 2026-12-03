@@ -72,7 +72,10 @@ final class GeofenceBackend {
   }
 
   static void handle(
-      @NonNull Context context, @NonNull Intent intent, @NonNull EventsCallback callback) {
+      @NonNull Context context,
+      @NonNull Intent intent,
+      @NonNull Delivery.Hold hold,
+      @NonNull EventsCallback callback) {
     callback.onEvents(Collections.emptyList());
   }
 }

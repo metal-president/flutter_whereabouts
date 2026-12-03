@@ -28,12 +28,18 @@ final class LocationSource {
 
   /** Started and stopped updates. */
   interface Updates {
-    void start(@NonNull TrackingConfig config);
+    /** Starts the updates; false when they cannot start (no permission or provider). */
+    boolean start(@NonNull TrackingConfig config);
 
     void stop();
   }
 
-  static Updates create(@NonNull Context context, @NonNull Receiver receiver) {
+  /**
+   * The updates; {@code failed} runs on the main thread when Google Play
+   * services refuses them after {@code start} returned (no permission).
+   */
+  static Updates create(
+      @NonNull Context context, @NonNull Receiver receiver, @NonNull Runnable failed) {
     boolean available;
     try {
       available =
@@ -42,15 +48,19 @@ final class LocationSource {
     } catch (RuntimeException e) {
       available = false;
     }
-    return available ? new Fused(context, receiver) : new PlatformSource(context, receiver);
+    return available
+        ? new Fused(context, receiver, failed)
+        : new PlatformSource(context, receiver);
   }
 
   /** Google Play services' fused location provider. */
   private static final class Fused implements Updates {
     private final FusedLocationProviderClient client;
     private final LocationCallback callback;
+    private final Runnable failed;
 
-    Fused(Context context, Receiver receiver) {
+    Fused(Context context, Receiver receiver, Runnable failed) {
+      this.failed = failed;
       client = LocationServices.getFusedLocationProviderClient(context);
       callback =
           new LocationCallback() {
@@ -63,7 +73,7 @@ final class LocationSource {
 
     @SuppressLint("MissingPermission")
     @Override
-    public void start(@NonNull TrackingConfig config) {
+    public boolean start(@NonNull TrackingConfig config) {
       LocationRequest.Builder request =
           new LocationRequest.Builder(priority(config.accuracy), Math.max(config.intervalMillis, 0))
               .setMinUpdateDistanceMeters((float) config.distanceFilter)
@@ -72,9 +82,18 @@ final class LocationSource {
         request.setMinUpdateIntervalMillis(config.minIntervalMillis);
       }
       try {
-        client.requestLocationUpdates(request.build(), callback, Looper.getMainLooper());
+        client
+            .requestLocationUpdates(request.build(), callback, Looper.getMainLooper())
+            // Also refused this way without permission. Other errors may
+            // pass: the request stays.
+            .addOnFailureListener(
+                e -> {
+                  if (e instanceof SecurityException) failed.run();
+                });
+        return true;
       } catch (SecurityException e) {
         // No permission: nothing to track.
+        return false;
       }
     }
 

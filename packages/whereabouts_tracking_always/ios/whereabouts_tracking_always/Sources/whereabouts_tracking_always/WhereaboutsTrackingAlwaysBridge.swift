@@ -383,8 +383,28 @@ final class Sessions {
     stopTracker()
     nextOrder += 1
     entries[key] = Entry(keeper: keeper, port: port, order: nextOrder)
+    keeper.onPermissionLost = { [weak self, weak keeper] in
+      guard let self, let keeper else { return }
+      self.permissionLost(key: key, keeper: keeper)
+    }
     keeper.start()
     port.send(.started)
+  }
+
+  /// "Always" is gone while the session runs (or it started while location
+  /// services were off, without it): the session ends with code 7, or 1
+  /// without any location permission.
+  private func permissionLost(key: SessionKey, keeper: Keeper) {
+    guard let entry = entries[key], entry.keeper === keeper else { return }
+    entries.removeValue(forKey: key)
+    keeper.stop()
+    if let config = newest?.keeper.config {
+      Store.shared.setActive(config)
+    } else {
+      Store.shared.recordEnd("permissionMissing")
+    }
+    entry.port.send(
+      isAuthorized(keeper.authorization) ? .backgroundPermissionMissing : .permissionMissing)
   }
 
   /// Why a session with [keeper] cannot start, or nil if it can.
@@ -392,11 +412,13 @@ final class Sessions {
     guard Bundle.main.object(forInfoDictionaryKey: "NSLocationWhenInUseUsageDescription") != nil
     else { return .missingUsageDescription }
     guard hasLocationBackgroundMode() else { return .backgroundModeMissing }
-    // Location services off is not an error: the watch waits for them.
-    if CLLocationManager.locationServicesEnabled() && !isAuthorized(keeper.authorization) {
-      return .permissionMissing
+    // Location services off is not an error: the watch waits for them. The
+    // authorization then reads as denied, so it is checked only while they
+    // are on.
+    if CLLocationManager.locationServicesEnabled() {
+      guard isAuthorized(keeper.authorization) else { return .permissionMissing }
+      guard keeper.authorization == .authorizedAlways else { return .backgroundPermissionMissing }
     }
-    guard keeper.authorization == .authorizedAlways else { return .backgroundPermissionMissing }
     guard Store.shared.handler != 0 else { return .handlerMissing }
     return nil
   }
@@ -511,6 +533,10 @@ final class Keeper: NSObject, CLLocationManagerDelegate {
   /// (iOS 18+), typed `AnyObject` so that the class builds for iOS 15.
   private var activitySession: AnyObject?
   private var serviceSession: AnyObject?
+  /// Checks "always" again shortly before reporting it gone.
+  private var permissionCheck: Timer?
+  /// Called when "always" is gone, with location services on.
+  var onPermissionLost: (() -> Void)?
 
   init(config: TrackingConfig) {
     self.config = config
@@ -549,6 +575,31 @@ final class Keeper: NSObject, CLLocationManagerDelegate {
 
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
     startServiceSession()
+    checkPermission()
+  }
+
+  /// Reports "always" gone, with location services on (off, the
+  /// authorization reads as denied). Right after they are turned back on,
+  /// the authorization may not read as granted yet, so the answer is
+  /// confirmed a second later, as the watch of package:whereabouts does.
+  private func checkPermission() {
+    guard permissionCheck == nil, permissionMissing else { return }
+    let timer = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
+      guard let self else { return }
+      self.permissionCheck = nil
+      if self.permissionMissing {
+        self.onPermissionLost?()
+      } else {
+        // Granted after all: the service session it may not have started.
+        self.startServiceSession()
+      }
+    }
+    RunLoop.current.add(timer, forMode: .default)
+    permissionCheck = timer
+  }
+
+  private var permissionMissing: Bool {
+    CLLocationManager.locationServicesEnabled() && manager.authorizationStatus != .authorizedAlways
   }
 
   func update(
@@ -564,6 +615,9 @@ final class Keeper: NSObject, CLLocationManagerDelegate {
   }
 
   func stop() {
+    permissionCheck?.invalidate()
+    permissionCheck = nil
+    onPermissionLost = nil
     manager.delegate = nil
     manager.stopUpdatingLocation()
     manager.stopMonitoringSignificantLocationChanges()

@@ -16,15 +16,16 @@ public final class GeofenceReceiver extends BroadcastReceiver {
     WhereaboutsGeofenceBridge.init(app);
     // Kept open while the exits are checked and the background isolate
     // handles the events.
-    PendingResult result = goAsync();
+    Delivery.Hold hold = Delivery.hold(goAsync()::finish);
     GeofenceBackend.handle(
         app,
         intent,
+        hold,
         events -> {
           if (events.isEmpty()) {
-            result.finish();
+            hold.end();
           } else {
-            Delivery.record(app, events, result);
+            Delivery.record(app, events, hold);
           }
         });
   }

@@ -300,12 +300,22 @@ public final class WhereaboutsGeofenceBridge {
     return c.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
   }
 
+  /**
+   * Whether geofencing can work: location is on and, where the network provider
+   * exists, it is on too. Google Play services needs it for geofencing; it is
+   * off with Google Location Accuracy off, or below P in "device only" mode.
+   */
   static boolean serviceEnabled(@NonNull Context c) {
     LocationManager lm = (LocationManager) c.getSystemService(Context.LOCATION_SERVICE);
     if (lm == null) return false;
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) return lm.isLocationEnabled();
-    return lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
-        || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+    boolean on =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+            ? lm.isLocationEnabled()
+            : lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+    return on
+        && (!lm.getAllProviders().contains(LocationManager.NETWORK_PROVIDER)
+            || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
   }
 
   @NonNull
@@ -389,6 +399,16 @@ public final class WhereaboutsGeofenceBridge {
       pending.remove(this);
       MAIN.removeCallbacks(timeout);
       listener.onMessage(put(fields, "code", code).toString());
+    }
+
+    /**
+     * Starts the time limit again: when the request's turn comes, after it
+     * waited for the one before it.
+     */
+    void restartTimeout() {
+      if (done) return;
+      MAIN.removeCallbacks(timeout);
+      MAIN.postDelayed(timeout, TIMEOUT_MILLIS);
     }
 
     /** Ends without an answer: the isolate is gone. */

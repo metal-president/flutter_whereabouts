@@ -1,7 +1,7 @@
 package com.t_tech_app.whereabouts_geofence;
 
-import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.os.SystemClock;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
@@ -26,6 +26,12 @@ final class Delivery {
 
   /** How long a broadcast is kept open for the background isolate. */
   static final long HOLD_MILLIS = 25_000;
+
+  /**
+   * How long after it came a broadcast may be kept open at most: Android
+   * ends an app that keeps a background broadcast open for a minute.
+   */
+  static final long BROADCAST_MILLIS = 50_000;
 
   /** How long the background isolate may run. */
   static final long BACKGROUND_MILLIS = 60_000;
@@ -59,22 +65,99 @@ final class Delivery {
   /** Events sent and not yet acknowledged: seq to receiver. */
   private static final Map<Long, Long> inflight = new HashMap<>();
 
-  private static final List<BroadcastReceiver.PendingResult> held = new ArrayList<>();
+  /**
+   * A broadcast kept open ({@code goAsync}): ended once its events are
+   * handled (or after {@link #HOLD_MILLIS}) and the work it started is done,
+   * and at the latest {@link #BROADCAST_MILLIS} after it came.
+   */
+  static final class Hold {
+    private final Runnable finish;
+    private final long deadline;
+    private final Runnable timeout = this::finishNow;
+    private final Runnable release = this::end;
+    /** Work started for the broadcast and not done yet. */
+    private int working;
+    private boolean endWanted;
+    private boolean ended;
+
+    private Hold(@NonNull Runnable finish) {
+      this.finish = finish;
+      deadline = SystemClock.uptimeMillis() + BROADCAST_MILLIS;
+      live.add(this);
+      WhereaboutsGeofenceBridge.MAIN.postAtTime(timeout, deadline);
+    }
+
+    /** Keeps the broadcast open for work started for it, until {@link #done}. */
+    void keep() {
+      if (!ended) working++;
+    }
+
+    /** Work started with {@link #keep} is done. */
+    void done() {
+      if (working > 0) working--;
+      if (working == 0 && endWanted) finishNow();
+    }
+
+    /**
+     * Ends the broadcast once the work started for it is done; later calls do
+     * nothing.
+     */
+    void end() {
+      if (ended) return;
+      if (working > 0) {
+        endWanted = true;
+        return;
+      }
+      finishNow();
+    }
+
+    private void finishNow() {
+      if (ended) return;
+      ended = true;
+      WhereaboutsGeofenceBridge.MAIN.removeCallbacks(timeout);
+      WhereaboutsGeofenceBridge.MAIN.removeCallbacks(release);
+      held.remove(this);
+      live.remove(this);
+      finish.run();
+    }
+
+    /** Ends the broadcast after {@code millis}, if before its deadline. */
+    private void endIn(long millis) {
+      if (ended) return;
+      WhereaboutsGeofenceBridge.MAIN.removeCallbacks(release);
+      long at = SystemClock.uptimeMillis() + millis;
+      if (at < deadline) WhereaboutsGeofenceBridge.MAIN.postAtTime(release, at);
+    }
+  }
+
+  /**
+   * Starts keeping a broadcast open, when it comes: {@code finish} ends it
+   * ({@code PendingResult.finish}).
+   */
+  @NonNull
+  static Hold hold(@NonNull Runnable finish) {
+    return new Hold(finish);
+  }
+
+  /** Every broadcast kept open. */
+  private static final List<Hold> live = new ArrayList<>();
+
+  /** The broadcasts kept open for their events. */
+  private static final List<Hold> held = new ArrayList<>();
   private static boolean backgroundRunning;
 
   private static final Runnable endBackground = Delivery::endBackground;
-  private static final Runnable release = Delivery::release;
 
-  /** Keeps {@code events} and delivers them; {@code result} is finished once they are. */
+  /**
+   * Keeps {@code events} and delivers them; {@code hold} is ended once they
+   * are, after {@link #HOLD_MILLIS} at most.
+   */
   static void record(
-      @NonNull Context context,
-      @NonNull List<JSONObject> events,
-      @Nullable BroadcastReceiver.PendingResult result) {
+      @NonNull Context context, @NonNull List<JSONObject> events, @Nullable Hold hold) {
     new GeofenceStore(context).addEvents(events);
-    if (result != null) {
-      held.add(result);
-      WhereaboutsGeofenceBridge.MAIN.removeCallbacks(release);
-      WhereaboutsGeofenceBridge.MAIN.postDelayed(release, HOLD_MILLIS);
+    if (hold != null && !hold.ended) {
+      if (!held.contains(hold)) held.add(hold);
+      hold.endIn(HOLD_MILLIS);
     }
     deliver(context);
   }
@@ -180,15 +263,18 @@ final class Delivery {
 
   /** Lets the held broadcasts end. */
   private static void release() {
-    WhereaboutsGeofenceBridge.MAIN.removeCallbacks(release);
-    for (BroadcastReceiver.PendingResult result : held) result.finish();
-    held.clear();
+    for (Hold hold : new ArrayList<>(held)) hold.end();
   }
 
   /** Forgets all state. For tests. */
   static void reset() {
     receivers.clear();
     inflight.clear();
+    for (Hold hold : new ArrayList<>(live)) {
+      WhereaboutsGeofenceBridge.MAIN.removeCallbacks(hold.timeout);
+      WhereaboutsGeofenceBridge.MAIN.removeCallbacks(hold.release);
+    }
+    live.clear();
     held.clear();
     backgroundRunning = false;
     background = new BackgroundEngine();

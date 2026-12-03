@@ -117,11 +117,17 @@ final class Delivery {
    * Queues {@code location}, with the position filter that Dart applies to it
    * ({@link TrackingConfig#filterJson}), if any, and the time it arrived, from
    * which the filter measures its age however long it waits. A location
-   * without an accuracy is not valid and is dropped, as for a watch.
+   * without an accuracy, or with coordinates or an accuracy that are not
+   * finite numbers, is not valid and is dropped, as for a watch.
    */
   static void enqueue(
       @NonNull Context c, @NonNull Location location, @Nullable JSONObject filter) {
-    if (!location.hasAccuracy()) return;
+    if (!location.hasAccuracy()
+        || !isFinite(location.getLatitude())
+        || !isFinite(location.getLongitude())
+        || !isFinite(location.getAccuracy())) {
+      return;
+    }
     JSONObject fields = fields(location);
     if (filter != null) {
       try {
@@ -390,16 +396,11 @@ final class Delivery {
     return queue.size();
   }
 
-  /** A location as the fields of a Dart event, with {@code seq}. */
-  static String encode(@NonNull Location l, long seq) {
-    try {
-      return new JSONObject(fields(l).toString()).put("seq", seq).toString();
-    } catch (JSONException e) {
-      throw new IllegalStateException(e);
-    }
-  }
-
-  /** A location as the fields of a Dart event (see {@code decodeEvent}). */
+  /**
+   * A location as the fields of a Dart event (see {@code decodeEvent}). The
+   * coordinates and the accuracy are finite ({@link #enqueue}); other values
+   * that are not finite numbers are left out, as JSON has no such numbers.
+   */
   static JSONObject fields(@NonNull Location l) {
     try {
       JSONObject o = new JSONObject();
@@ -407,17 +408,17 @@ final class Delivery {
       o.put("lng", l.getLongitude());
       o.put("acc", l.getAccuracy());
       o.put("time", l.getTime());
-      if (l.hasAltitude()) o.put("alt", l.getAltitude());
-      if (l.hasSpeed()) o.put("speed", l.getSpeed());
-      if (l.hasBearing()) o.put("heading", l.getBearing());
+      if (l.hasAltitude()) putFinite(o, "alt", l.getAltitude());
+      if (l.hasSpeed()) putFinite(o, "speed", l.getSpeed());
+      if (l.hasBearing()) putFinite(o, "heading", l.getBearing());
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        if (l.hasVerticalAccuracy()) o.put("altAcc", l.getVerticalAccuracyMeters());
-        if (l.hasSpeedAccuracy()) o.put("speedAcc", l.getSpeedAccuracyMetersPerSecond());
-        if (l.hasBearingAccuracy()) o.put("headingAcc", l.getBearingAccuracyDegrees());
+        if (l.hasVerticalAccuracy()) putFinite(o, "altAcc", l.getVerticalAccuracyMeters());
+        if (l.hasSpeedAccuracy()) putFinite(o, "speedAcc", l.getSpeedAccuracyMetersPerSecond());
+        if (l.hasBearingAccuracy()) putFinite(o, "headingAcc", l.getBearingAccuracyDegrees());
       }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        if (l.hasMslAltitude()) o.put("msl", l.getMslAltitudeMeters());
-        if (l.hasMslAltitudeAccuracy()) o.put("mslAcc", l.getMslAltitudeAccuracyMeters());
+        if (l.hasMslAltitude()) putFinite(o, "msl", l.getMslAltitudeMeters());
+        if (l.hasMslAltitudeAccuracy()) putFinite(o, "mslAcc", l.getMslAltitudeAccuracyMeters());
       }
       o.put("mock", isMock(l));
       o.putOpt("provider", l.getProvider());
@@ -425,6 +426,14 @@ final class Delivery {
     } catch (JSONException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  private static boolean isFinite(double value) {
+    return !Double.isNaN(value) && !Double.isInfinite(value);
+  }
+
+  private static void putFinite(JSONObject o, String name, double value) throws JSONException {
+    if (isFinite(value)) o.put(name, value);
   }
 
   @SuppressWarnings("deprecation")

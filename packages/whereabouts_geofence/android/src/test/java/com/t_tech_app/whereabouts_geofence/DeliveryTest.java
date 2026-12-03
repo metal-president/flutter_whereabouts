@@ -159,6 +159,65 @@ public class DeliveryTest {
     assertFalse(new GeofenceStore(context).events().isEmpty());
   }
 
+  private List<JSONObject> events(String id) throws Exception {
+    return List.of(new JSONObject().put("id", id).put("transition", "enter").put("timestamp", 1));
+  }
+
+  @Test
+  public void aBroadcastIsKeptOpenForTheHandlerAtMostHoldMillis() throws Exception {
+    new GeofenceStore(context).putHandles(5, 6);
+    int[] finished = {0};
+    Delivery.Hold hold = Delivery.hold(() -> finished[0]++);
+    Delivery.record(context, events("a"), hold);
+    shadowOf(Looper.getMainLooper())
+        .idleFor(java.time.Duration.ofMillis(Delivery.HOLD_MILLIS - 1));
+    assertEquals(0, finished[0]);
+    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1));
+    assertEquals(1, finished[0]);
+    hold.end();
+    assertEquals(1, finished[0]);
+  }
+
+  @Test
+  public void aLaterBroadcastDoesNotKeepAnEarlierOneOpenPastItsDeadline() throws Exception {
+    new GeofenceStore(context).putHandles(5, 6);
+    int[] first = {0};
+    int[] second = {0};
+    Delivery.Hold early = Delivery.hold(() -> first[0]++);
+    // The exits of the first broadcast took a while to check.
+    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(30));
+    Delivery.record(context, events("a"), early);
+    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(10));
+    Delivery.Hold late = Delivery.hold(() -> second[0]++);
+    Delivery.record(context, events("b"), late);
+    // 50 s after the first broadcast came.
+    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(10));
+    assertEquals(1, first[0]);
+    assertEquals(0, second[0]);
+    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(Delivery.HOLD_MILLIS));
+    assertEquals(1, second[0]);
+  }
+
+  @Test
+  public void aBroadcastEndsByItsDeadlineWithoutEvents() {
+    int[] finished = {0};
+    Delivery.hold(() -> finished[0]++);
+    shadowOf(Looper.getMainLooper())
+        .idleFor(java.time.Duration.ofMillis(Delivery.BROADCAST_MILLIS));
+    assertEquals(1, finished[0]);
+  }
+
+  @Test
+  public void heldBroadcastsEndOnceEveryEventIsHandled() throws Exception {
+    new GeofenceStore(context).putHandles(5, 6);
+    int[] finished = {0};
+    Delivery.record(context, events("a"), Delivery.hold(() -> finished[0]++));
+    Messages headless = new Messages();
+    Delivery.startReceiving(context, 2, 20, true, headless);
+    Delivery.acknowledge(context, headless.received.get(0).getLong("seq"));
+    assertEquals(1, finished[0]);
+  }
+
   @Test
   public void aBackgroundThatCannotStartLeavesTheEvents() throws Exception {
     background.result = false;
