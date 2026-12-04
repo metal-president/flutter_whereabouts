@@ -1,3 +1,9 @@
+## 0.1.2
+
+- README: the Android setup declares `ACCESS_FINE_LOCATION` and
+  `ACCESS_BACKGROUND_LOCATION`, without `ACCESS_COARSE_LOCATION`. Apps that
+  declare it as well keep working.
+
 ## 0.1.1
 
 - Android: `add`, `addAll`, `remove`, `removeAll`, `setRotation` and the

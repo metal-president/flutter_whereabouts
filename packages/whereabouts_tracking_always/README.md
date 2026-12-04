@@ -26,7 +26,7 @@ of that:
 - **Testable:** `package:whereabouts_tracking_always/testing.dart` replaces
   the system with a fake that also sends events to the handler.
 
-> **Status:** 0.1.x. Breaking changes come with a new minor version (0.2.0).
+> **Status:** 0.2.x. Breaking changes come with a new minor version (0.3.0).
 
 ## Choosing a package
 

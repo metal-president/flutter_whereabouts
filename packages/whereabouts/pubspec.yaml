@@ -1,7 +1,7 @@
 name: whereabouts
 description: >-
   Location for Flutter apps on iOS, Android and the web. Built on FFI and JNI, no platform channels.
-version: 0.3.2
+version: 0.4.0
 homepage: https://github.com/metal-president/flutter_whereabouts
 repository: https://github.com/metal-president/flutter_whereabouts/tree/main/packages/whereabouts
 issue_tracker: https://github.com/metal-president/flutter_whereabouts/issues
@@ -20,14 +20,14 @@ dependencies:
     sdk: flutter
   flutter_web_plugins:
     sdk: flutter
-  grant_location: ^0.3.0
+  grant_location: ^0.4.1
   jni: ^1.2.1
   meta: ^1.16.0
   objective_c: ^9.6.4
   web: ^1.1.1
 
 dev_dependencies:
-  grant: ^0.3.0
+  grant: ^0.4.1
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0

@@ -4,7 +4,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'whereabouts_geofence'
-  s.version          = '0.1.1'
+  s.version          = '0.1.2'
   s.summary          = 'Geofencing for Flutter apps on iOS and Android.'
   s.description      = <<-DESC
 Geofencing for Flutter apps on iOS and Android, with events while the app is not running, built on FFI and JNI.

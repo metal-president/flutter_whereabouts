@@ -1,3 +1,9 @@
+## 0.2.0
+
+- **Breaking:** requires whereabouts 0.4.0 and whereabouts_tracking 0.2.0,
+  which require grant_location 0.4.1. Apps that use grant_location 0.3.x
+  move to 0.4.x with it.
+
 ## 0.1.2
 
 - iOS: a watch started while location services are off waits for them, as

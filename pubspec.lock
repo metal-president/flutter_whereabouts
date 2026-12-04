@@ -203,18 +203,18 @@ packages:
     dependency: transitive
     description:
       name: grant
-      sha256: e05c9ce81a32504137e5012df8e25dd0b5d77f29446d2636d861964065b41556
+      sha256: "759fb9b7f08b8e64b78f173af04291233cce87ccfe7ecefa6d3861c19f2d565e"
       url: "https://pub.dev"
     source: hosted
-    version: "0.3.0"
+    version: "0.4.1"
   grant_location:
     dependency: transitive
     description:
       name: grant_location
-      sha256: "3b489d078644595856b4e11d8073696bac42340d9fb288de03a533795f05adab"
+      sha256: "2c35bfd638bbbae2db33572332f24e42daddb260b726417f8f1d19def95a15d2"
       url: "https://pub.dev"
     source: hosted
-    version: "0.3.0"
+    version: "0.4.1"
   hooks:
     dependency: transitive
     description:

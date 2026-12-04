@@ -1,5 +1,5 @@
 group = "com.t_tech_app.whereabouts_tracking"
-version = "0.1.1"
+version = "0.2.0"
 
 buildscript {
     repositories {

@@ -1,3 +1,12 @@
+## 0.4.0
+
+- **Breaking:** requires grant_location 0.4.1 (and grant 0.4.1). Apps that
+  use grant_location 0.3.x or grant_location_gms 0.3.x move to 0.4.x with
+  it; see their changelogs.
+- README: the Android setup declares `ACCESS_FINE_LOCATION` alone, as
+  grant_location 0.4.1 does. Apps that declare `ACCESS_COARSE_LOCATION` as
+  well keep working.
+
 ## 0.3.2
 
 - iOS: `SignalLost.since` is the time of the last position also after the

@@ -82,11 +82,11 @@ itself.
 ### Android
 
 Add the location permissions to
-`android/app/src/main/AndroidManifest.xml`:
+`android/app/src/main/AndroidManifest.xml`. Precise location
+(`ACCESS_FINE_LOCATION`) is needed:
 
 ```xml
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 ```
 
