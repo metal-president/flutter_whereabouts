@@ -23,7 +23,7 @@ Background tracking, geofencing and geocoding are separate packages:
 - [`whereabouts_geocoding`](https://pub.dev/packages/whereabouts_geocoding):
   forward and reverse geocoding (addresses ↔ coordinates).
 
-> **Status:** 0.3.x. Breaking changes come with a new minor version (0.4.0).
+> **Status:** 0.4.x. Breaking changes come with a new minor version (0.5.0).
 
 ## Platform support
 
@@ -77,14 +77,17 @@ For privacy declarations, see [Privacy](#privacy).
 
 ### Android
 
-Add the location permissions your app uses to
+Add the location permission your app uses to
 `android/app/src/main/AndroidManifest.xml`. The package declares none, so
-the app chooses which ones it asks for:
+the app chooses which one it asks for:
 
 ```xml
-<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 ```
+
+`ACCESS_FINE_LOCATION` alone is enough: Android 12 and later add
+`ACCESS_COARSE_LOCATION` to every app that declares it. An app that uses
+approximate location only declares `ACCESS_COARSE_LOCATION` instead.
 
 Google Play services location is used by default. To build without it, add
 this line to your app's `android/gradle.properties`:

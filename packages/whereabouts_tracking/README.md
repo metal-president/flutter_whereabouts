@@ -27,7 +27,7 @@ app is in the background, for example to record a run or a delivery route.
 - **Testable:** `package:whereabouts_tracking/testing.dart` replaces the
   system with a fake, together with the fake of whereabouts.
 
-> **Status:** 0.1.x. Breaking changes come with a new minor version (0.2.0).
+> **Status:** 0.2.x. Breaking changes come with a new minor version (0.3.0).
 
 ## Choosing a package
 
@@ -103,13 +103,16 @@ the app).
 
 ### Android
 
-Add the location permissions your app uses to
+Add the location permission your app uses to
 `android/app/src/main/AndroidManifest.xml`:
 
 ```xml
-<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 ```
+
+`ACCESS_FINE_LOCATION` alone is enough: Android 12 and later add
+`ACCESS_COARSE_LOCATION` to every app that declares it. An app that uses
+approximate location only declares `ACCESS_COARSE_LOCATION` instead.
 
 The package adds its foreground service and the two permissions it needs,
 `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_LOCATION`, to your app's

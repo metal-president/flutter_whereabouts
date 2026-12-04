@@ -1,3 +1,10 @@
+## 0.2.0
+
+- **Breaking:** requires whereabouts 0.4.0, which requires grant_location
+  0.4.1. Apps that use grant_location 0.3.x move to 0.4.x with it.
+- README: the Android setup declares `ACCESS_FINE_LOCATION` alone. Apps that
+  declare `ACCESS_COARSE_LOCATION` as well keep working.
+
 ## 0.1.1
 
 - Requires whereabouts 0.3.1: `WatchSettings.filter` drops positions before
