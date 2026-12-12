@@ -33,7 +33,9 @@ jobs:
           flutter-version-file: .fvmrc
           cache: true
       - run: flutter --version
-      - run: flutter pub get
+      # The lock file must match the pubspecs, and each package must match
+      # the content hash in the lock file.
+      - run: flutter pub get --enforce-lockfile
       - run: dart format --output=none --set-exit-if-changed packages example tool
       - run: flutter analyze packages example tool
       - name: Check README code examples
@@ -184,7 +186,7 @@ jobs:
         with:
           flutter-version-file: .fvmrc
           cache: true
-      - run: flutter pub get
+      - run: flutter pub get --enforce-lockfile
         if: env.CODE == 'true'
       - name: Test every package that has web tests
         if: env.CODE == 'true'
