@@ -386,6 +386,12 @@ The limits of whereabouts_tracking apply, and these:
 
 - After the user stops the app from its settings (force stop), nothing
   restarts until the user opens it.
+- Android 11: when the app is opened after it has been closed or in the
+  background for a minute or more and then crashes within about a minute,
+  the system restarts the service but may stop it again before it starts.
+  The tracking then does not go on until the user opens the app again, the
+  device restarts or the app is updated, and `TrackingAlways.lastEnd()`
+  does not report the stop. The package does not work around this.
 - When the app targets Android 13 or later and the user restricts its
   background battery use, the tracking does not resume after the device
   restarts until the user opens the app.
