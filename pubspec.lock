@@ -203,18 +203,18 @@ packages:
     dependency: transitive
     description:
       name: grant
-      sha256: "759fb9b7f08b8e64b78f173af04291233cce87ccfe7ecefa6d3861c19f2d565e"
+      sha256: eb6a3fba75c2928a415d4ca2c18eeaf7405759d98698bd18a8700e3b9169caa0
       url: "https://pub.dev"
     source: hosted
-    version: "0.4.1"
+    version: "0.4.2"
   grant_location:
     dependency: transitive
     description:
       name: grant_location
-      sha256: "2c35bfd638bbbae2db33572332f24e42daddb260b726417f8f1d19def95a15d2"
+      sha256: "11f1522a0260ddd59d3d1103408c7bcf5e8cde2dbb24ad5ef8c48d7217c85d22"
       url: "https://pub.dev"
     source: hosted
-    version: "0.4.1"
+    version: "0.4.2"
   hooks:
     dependency: transitive
     description:
@@ -352,10 +352,10 @@ packages:
     dependency: transitive
     description:
       name: material_ui
-      sha256: a6b19012df437a356cbc01f8ea22a105e07194c47c9a6009da0032a0ce35c4ab
+      sha256: a18af9f26adffed477925df0217e9a34e0ec932c5a67cc5588a7fa1e21e1cad7
       url: "https://pub.dev"
     source: hosted
-    version: "1.11.1"
+    version: "1.13.0"
   meta:
     dependency: transitive
     description:
