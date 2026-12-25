@@ -26,6 +26,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLog;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -431,6 +432,26 @@ public class ResumeTest {
     Delivery.enqueue(app, location(35.1));
     Delivery.saveNow();
     assertEquals("not json", new String(java.nio.file.Files.readAllBytes(file.toPath())));
+  }
+
+  @Test
+  public void aBrokenFileLogsNoPositions() throws Exception {
+    String position = "{\"lat\":35.6812,\"lng\":139.7671,\"acc\":5,\"time\":1700000000000}";
+    java.io.File file =
+        new java.io.File(app.getNoBackupFilesDir(), "whereabouts_tracking_always_pending.json");
+    // Cut off, not a list, and a list with something else than a position.
+    for (String text :
+        List.of("[" + position + ",{\"lat\":35.6812", position, "[[" + position + "]]")) {
+      java.nio.file.Files.write(file.toPath(), text.getBytes());
+      Delivery.reset();
+      ShadowLog.clear();
+      Delivery.loadPending(app, true);
+      List<ShadowLog.LogItem> logs = ShadowLog.getLogsForTag("whereabouts_tracking_always");
+      assertEquals(text, 1, logs.size());
+      assertNull(text, logs.get(0).throwable);
+      assertEquals(
+          "Could not read the positions kept on the device: JSONException.", logs.get(0).msg);
+    }
   }
 
   @Test

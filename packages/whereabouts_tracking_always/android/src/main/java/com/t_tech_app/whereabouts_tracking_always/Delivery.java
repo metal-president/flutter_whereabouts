@@ -190,8 +190,12 @@ final class Delivery {
       fromFile = saved.length() > 0;
       loaded = true;
     } catch (IOException | JSONException e) {
-      // Left as it is, and read again later.
-      Log.w(TAG, "Could not read the positions kept on the device.", e);
+      // Left as it is, and read again later. Only the type is logged: the
+      // message of a JSONException contains the text it could not parse, with
+      // the positions.
+      Log.w(
+          TAG,
+          "Could not read the positions kept on the device: " + e.getClass().getSimpleName() + ".");
     }
   }
 
