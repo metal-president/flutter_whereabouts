@@ -5,6 +5,7 @@ import 'package:whereabouts_tracking/internal.dart';
 import 'package:whereabouts_tracking/whereabouts_tracking.dart';
 
 import 'end.dart';
+import 'handler_feed.dart';
 import 'platform_stub.dart' if (dart.library.ffi) 'native/native_platform.dart';
 import 'settings.dart';
 
@@ -112,7 +113,7 @@ abstract final class TrackingAlwaysRegistry {
 
 /// Starts the sessions of the watches of `TrackingAlways` on the current
 /// [TrackingAlwaysRegistry.platform], and sends their events to the handler
-/// with [HandlerScope.allEvents].
+/// with [HandlerScope.allEvents] (see [HandlerFeed]).
 final class AlwaysTrackingPlatform extends TrackingPlatform {
   /// Creates the adapter for watches with [always].
   const AlwaysTrackingPlatform(this.always);
@@ -127,27 +128,34 @@ final class AlwaysTrackingPlatform extends TrackingPlatform {
     required SessionEndCallback onEnd,
   }) async {
     final platform = TrackingAlwaysRegistry.platform;
+    FeedMember? member;
+    var ended = false;
     final session = await platform.start(
       settings,
       tracking,
       always,
-      onEnd: onEnd,
+      onEnd: (error) {
+        ended = true;
+        member?.end();
+        onEnd(error);
+      },
     );
-    return _AlwaysSession(
-      session,
-      always.handlerScope == HandlerScope.allEvents ? platform : null,
-    );
+    // Only a session that has started takes part.
+    if (!ended && always.handlerScope == HandlerScope.allEvents) {
+      member = HandlerFeed.of(platform).add();
+    }
+    return _AlwaysSession(session, member);
   }
 }
 
 final class _AlwaysSession implements TrackingSession {
-  _AlwaysSession(this._session, this._handler);
+  _AlwaysSession(this._session, this._member);
 
   final TrackingSession _session;
 
   /// Where the events go, or null when only those after the app has ended
   /// go to the handler.
-  final TrackingAlwaysPlatform? _handler;
+  final FeedMember? _member;
 
   @override
   Future<void> update(WatchSettings settings) => _session.update(settings);
@@ -159,10 +167,12 @@ final class _AlwaysSession implements TrackingSession {
   @override
   void onEvent(LocationEvent event) {
     _session.onEvent(event);
-    final handler = _handler;
-    if (handler != null) unawaited(handler.handle(event));
+    _member?.onEvent(event);
   }
 
   @override
-  Future<void> stop() => _session.stop();
+  Future<void> stop() {
+    _member?.end();
+    return _session.stop();
+  }
 }

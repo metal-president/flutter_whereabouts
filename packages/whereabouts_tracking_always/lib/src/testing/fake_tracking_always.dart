@@ -114,7 +114,8 @@ class FakeTrackingAlways extends TrackingAlwaysPlatform {
   }
 
   /// The events sent to the handler (by [emit], and of the watches with
-  /// `HandlerScope.allEvents`), in order.
+  /// `HandlerScope.allEvents`: with several, those of one at a time, as on
+  /// the devices), in order.
   List<LocationEvent> get handled => List.unmodifiable(_handled);
   final _handled = <LocationEvent>[];
 

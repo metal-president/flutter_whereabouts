@@ -106,6 +106,8 @@ after the app has ended, when there is no stream. Store the positions in the
 handler, and use the stream for the screen:
 
 ```dart
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:whereabouts/whereabouts.dart';
 import 'package:whereabouts_tracking_always/whereabouts_tracking_always.dart';
@@ -126,17 +128,33 @@ Future<void> main() async {
   runApp(const App());
 }
 
+StreamSubscription<LocationEvent>? subscription;
+
 void startRecording() {
-  TrackingAlways.watch(
+  if (subscription != null) return; // Already recording.
+  final watch = TrackingAlways.watch(
     const WatchSettings(distanceFilter: 10),
     const TrackingSettings(
       android: AndroidTrackingSettings(
         notification: ForegroundNotification(title: 'Recording your route'),
       ),
     ),
-  ).events.listen((event) {
-    // Update the screen; the handler has stored the position already.
-  });
+  );
+  subscription = watch.events.listen(
+    (event) {
+      // Update the screen; the handler stores the position.
+    },
+    onError: (Object error) => print(error),
+    onDone: () => subscription = null, // Ended: can start again.
+  );
+}
+
+// Stops the watch, and the tracking that goes on after the app has ended.
+Future<void> stopRecording() async {
+  final running = subscription;
+  subscription = null;
+  await TrackingAlways.stop();
+  await running?.cancel();
 }
 ```
 
@@ -154,6 +172,32 @@ in the background:
 ```dart
 const always = AlwaysSettings(handlerScope: HandlerScope.afterAppEnded);
 ```
+
+### More than one watch
+
+One watch is enough for a recording: keep its subscription, and start only
+while there is none, as above. When several watches of `TrackingAlways` run
+at once, each stream gets the events of its own watch, and the handler gets
+those of one watch only, so that it stores each position once:
+
+- Of the watches with `HandlerScope.allEvents`, the one that started last
+  sends its events to the handler, from its first new position on. Until
+  then, while it is paused or has lost the signal, and again after it has
+  ended, the one that started before it does. A watch that fails to start, or gets no position,
+  changes nothing.
+- When the watch that sends the events changes, the record goes on where it
+  was: the handler does not get positions determined before the last one it
+  got. (A watch that starts when no other runs begins a new record.) It also
+  gets `Resumed` or `Paused`, and `ServiceEnabled` or
+  `ServiceDisabled`, if that differs between the two watches.
+- What the other watches get meanwhile reaches only their streams. Give the
+  watches the same settings, or use one: when the one that sends the events
+  gets fewer positions (`distanceFilter`, `maxUpdateDelay`, `filter`), the
+  handler does too, and positions that the system still holds back for
+  `maxUpdateDelay` when the watch changes do not reach it.
+- Watches with `HandlerScope.afterAppEnded` do not count.
+- This holds within one Flutter engine. In an app with several engines, a
+  watch in each of them sends its events to its own engine's handler.
 
 ### When it goes on
 
@@ -203,6 +247,14 @@ anyway. The stream does not wait for the handler. Up to 1,000 events wait
 for a slow handler; beyond that the oldest are dropped. Right after the app
 is opened again, the background isolate may still be handling the positions
 from while the app had ended, alongside a new watch's handler calls.
+
+The same position can come twice: the system gives a new watch the position
+it determined last, which the handler may have from before. That happens when
+a watch starts after the last one has ended, and when the watch of the opened
+app takes over from the tracking after the app had ended. Such a position has
+the same coordinates and the same `timestamp` (on iOS sometimes a millisecond
+later): where one row per position matters, compare it with the last one
+stored.
 
 What the handler throws is reported to `FlutterError.onError` of its
 isolate, which prints it to the device's log by default, also in release

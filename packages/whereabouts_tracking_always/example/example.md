@@ -1,6 +1,8 @@
 # whereabouts_tracking_always example
 
 ```dart
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:whereabouts/whereabouts.dart';
 import 'package:whereabouts_tracking_always/whereabouts_tracking_always.dart';
@@ -17,17 +19,32 @@ Future<void> main() async {
   runApp(const SizedBox());
 }
 
+StreamSubscription<LocationEvent>? subscription;
+
 // Start while the app is in the foreground, after asking for location at
 // all times.
 void startRecording() {
-  TrackingAlways.watch(
+  if (subscription != null) return; // Already recording.
+  final watch = TrackingAlways.watch(
     const WatchSettings(distanceFilter: 10),
     const TrackingSettings(
       android: AndroidTrackingSettings(
         notification: ForegroundNotification(title: 'Recording your route'),
       ),
     ),
-  ).events.listen((event) {});
+  );
+  subscription = watch.events.listen(
+    (event) {},
+    onError: (Object error) => print(error),
+    onDone: () => subscription = null, // Ended: can start again.
+  );
+}
+
+Future<void> stopRecording() async {
+  final running = subscription;
+  subscription = null;
+  await TrackingAlways.stop();
+  await running?.cancel();
 }
 ```
 

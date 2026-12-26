@@ -6,6 +6,19 @@ enum HandlerScope {
   /// Every event, while the app runs (the stream gets them too) and after it
   /// has ended. Store the positions in the handler only, and use the stream
   /// for the screen. The default, as in whereabouts_geofence.
+  ///
+  /// When several watches with this scope run at once, the handler gets the
+  /// events of one of them, and each position once: of the one that started
+  /// last, from its first new position on, and while it is paused or has lost
+  /// the signal and after it has ended of the one that started before it.
+  /// When that changes, positions determined before the last one that the
+  /// handler got are left out, and those that the system still holds back
+  /// for a watch (`AndroidWatchSettings.maxUpdateDelay`) do not reach the
+  /// handler. Give such watches the same settings: what the others get
+  /// reaches only their streams.
+  ///
+  /// This holds within one Flutter engine: watches in several engines each
+  /// send their events to the handler of their own engine.
   allEvents,
 
   /// Only the events that no app isolate's watch receives: once the isolate
