@@ -89,7 +89,6 @@ final class Delivery {
   private static final List<Receiver> receivers = new ArrayList<>();
   private static long nextSeq = 1;
   @Nullable private static Long current;
-  private static long sentUpTo;
   private static boolean engineStarted;
   private static boolean tracking;
 
@@ -152,30 +151,36 @@ final class Delivery {
   private static void enqueue(Context c, JSONObject fields) {
     context = c.getApplicationContext();
     tracking = true;
-    append(fields, persist);
+    Event event = event(fields, persist);
+    if (event != null) queue.add(event);
+    trim();
     scheduleSave();
     flush();
   }
 
-  private static void append(JSONObject fields, boolean kept) {
+  @Nullable
+  private static Event event(JSONObject fields, boolean kept) {
     long seq = nextSeq++;
     try {
       JSONObject event = new JSONObject(fields.toString()).put("seq", seq);
-      queue.add(new Event(seq, event.toString(), fields, kept));
+      return new Event(seq, event.toString(), fields, kept);
     } catch (JSONException e) {
-      return;
+      return null;
     }
+  }
+
+  private static void trim() {
     // The oldest go; one sent and not acknowledged yet is not waited for.
     while (queue.size() > LIMIT) inFlight.remove(queue.removeFirst().seq);
   }
 
   /**
    * Queues the positions kept on the device, once per process, and keeps the
-   * waiting ones there from now on if {@code keep}. They go to a receiver once
-   * one is there or the tracking sends the next position; a launch does not
-   * start the background isolate by itself, so that the app isolate can take
-   * them. A file that cannot be read is left alone and read again later; one
-   * whose content is broken never can be, and is removed.
+   * waiting ones there from now on if {@code keep}. They go to a receiver if one
+   * is there, else once one is or the tracking sends the next position; a
+   * launch does not start the background isolate by itself, so that the app
+   * isolate can take them. A file that cannot be read is left alone and read
+   * again later; one whose content is broken never can be, and is removed.
    */
   static void loadPending(@NonNull Context c, boolean keep) {
     context = c.getApplicationContext();
@@ -214,7 +219,13 @@ final class Delivery {
       WRITER.execute(() -> delete(file));
       return;
     }
-    for (JSONObject fields : saved) append(fields, true);
+    // Before those that came until the file could be read, which are newer.
+    for (int i = saved.size() - 1; i >= 0; i--) {
+      Event event = event(saved.get(i), true);
+      if (event != null) queue.addFirst(event);
+    }
+    trim();
+    if (!receivers.isEmpty()) flush();
   }
 
   /** Forgets the waiting positions, also those on the device. */
@@ -374,13 +385,11 @@ final class Delivery {
     }
     if (current == null || current != target.id) {
       current = target.id;
-      sentUpTo = 0;
       inFlight.clear();
     }
     for (Event event : new ArrayList<>(queue)) {
-      if (event.seq <= sentUpTo) continue;
-      sentUpTo = event.seq;
-      inFlight.add(event.seq);
+      // Sent already.
+      if (!inFlight.add(event.seq)) continue;
       target.listener.onEvent(event.json);
     }
   }
@@ -411,7 +420,6 @@ final class Delivery {
     receivers.clear();
     nextSeq = 1;
     current = null;
-    sentUpTo = 0;
     engineStarted = false;
     tracking = false;
     persist = false;
@@ -424,6 +432,11 @@ final class Delivery {
   /** Writes the waiting positions now and waits for it, for tests. */
   static void saveNow() throws Exception {
     save();
+    awaitWriter();
+  }
+
+  /** Waits for the writes and deletions so far, without a new one, for tests. */
+  static void awaitWriter() throws Exception {
     WRITER.submit(() -> {}).get();
   }
 

@@ -260,9 +260,8 @@ final class Delivery {
   private var queue: [Event] = []
   private var nextSeq: Int64 = 1
   private var receivers: [Receiver] = []
-  /// The receiver the queued events were sent to, and up to which one.
+  /// The receiver the queued events were sent to.
   private var current: Int?
-  private var sentUpTo: Int64 = 0
   private var engineStarted = false
   private var tracking = false
   private var loaded = false
@@ -286,20 +285,24 @@ final class Delivery {
 
   func enqueue(_ fields: [String: Any]) {
     tracking = true
-    append(fields, kept: persist)
+    if let event = event(fields, kept: persist) { queue.append(event) }
+    trim()
     scheduleSave()
     flush()
   }
 
-  private func append(_ fields: [String: Any], kept: Bool) {
+  private func event(_ fields: [String: Any], kept: Bool) -> Event? {
     var event = fields
     let seq = nextSeq
     nextSeq += 1
     event["seq"] = seq
     guard let data = try? JSONSerialization.data(withJSONObject: event),
       let json = String(data: data, encoding: .utf8)
-    else { return }
-    queue.append(Event(seq: seq, json: json, fields: fields, kept: kept))
+    else { return nil }
+    return Event(seq: seq, json: json, fields: fields, kept: kept)
+  }
+
+  private func trim() {
     if queue.count > Self.limit {
       // The oldest go; one sent and not acknowledged yet is not waited for.
       for old in queue.prefix(queue.count - Self.limit) { inFlight.remove(old.seq) }
@@ -308,11 +311,11 @@ final class Delivery {
   }
 
   /// Queues the positions kept on the device, once per process. They go to a
-  /// receiver once one is there or the tracking sends the next position; a
-  /// launch does not start the background isolate by itself, so that the app
-  /// isolate can take them. A file that cannot be read yet (before the first
-  /// unlock) is left alone and read again later; one whose content is broken
-  /// never can be, and is removed.
+  /// receiver if one is there, else once one is or the tracking sends the
+  /// next position; a launch does not start the background isolate by itself,
+  /// so that the app isolate can take them. A file that cannot be read yet
+  /// (before the first unlock) is left alone and read again later; one whose
+  /// content is broken never can be, and is removed.
   func loadPending() {
     guard !loaded, let file else { return }
     // Left by a process that ended while it wrote.
@@ -327,7 +330,10 @@ final class Delivery {
       writer.async { Self.remove(file) }
       return
     }
-    for fields in saved { append(fields, kept: true) }
+    // Before those that came until the file could be read, which are newer.
+    queue.insert(contentsOf: saved.compactMap { event($0, kept: true) }, at: 0)
+    trim()
+    if !receivers.isEmpty { flush() }
   }
 
   /// Forgets the waiting positions, also those on the device.
@@ -452,13 +458,11 @@ final class Delivery {
     }
     if current != receiver.id {
       current = receiver.id
-      sentUpTo = 0
       inFlight.removeAll()
     }
-    for event in queue where event.seq > sentUpTo {
-      receiver.port.send(event.json)
-      sentUpTo = event.seq
+    for event in queue where !inFlight.contains(event.seq) {
       inFlight.insert(event.seq)
+      receiver.port.send(event.json)
     }
   }
 

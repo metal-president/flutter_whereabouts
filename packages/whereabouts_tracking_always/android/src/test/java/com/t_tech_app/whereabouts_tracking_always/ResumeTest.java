@@ -452,6 +452,12 @@ public class ResumeTest {
     return latitudes;
   }
 
+  private static List<Double> latitudes(Events receiver) throws Exception {
+    List<Double> latitudes = new ArrayList<>();
+    for (String json : receiver.events) latitudes.add(new JSONObject(json).getDouble("lat"));
+    return latitudes;
+  }
+
   @Test
   public void anUnreadableFileIsLeftAloneAndReadLater() throws Exception {
     // A folder in its place cannot be read as a file.
@@ -467,7 +473,54 @@ public class ResumeTest {
     write(file, "[" + POSITION + "]");
     Delivery.saveNow();
     assertEquals(2, Delivery.queued());
-    assertEquals(List.of(35.1, 35.6812), savedLatitudes());
+    assertEquals(List.of(35.6812, 35.1), savedLatitudes());
+
+    // The older one first, also for a receiver.
+    Events receiver = new Events();
+    Delivery.addReceiver(1, 7, false, receiver);
+    assertEquals(List.of(35.6812, 35.1), latitudes(receiver));
+  }
+
+  @Test
+  public void positionsReadLaterGoToTheReceiver() throws Exception {
+    java.io.File file = pendingFile();
+    assertTrue(file.mkdir());
+    Delivery.loadPending(app, true);
+    Events receiver = new Events();
+    Delivery.addReceiver(1, 7, false, receiver);
+    Delivery.enqueue(app, location(35.1));
+    Delivery.saveNow();
+    assertEquals(List.of(35.1), latitudes(receiver));
+
+    assertTrue(file.delete());
+    write(file, "[" + POSITION + "]");
+    Delivery.saveNow();
+    assertEquals(List.of(35.1, 35.6812), latitudes(receiver));
+
+    // Each one once.
+    Delivery.enqueue(app, location(35.2));
+    assertEquals(List.of(35.1, 35.6812, 35.2), latitudes(receiver));
+  }
+
+  @Test
+  public void theOldestAreDroppedWhenPositionsAreReadLater() throws Exception {
+    java.io.File file = pendingFile();
+    assertTrue(file.mkdir());
+    Delivery.loadPending(app, true);
+    Delivery.enqueue(app, location(35.1));
+    Delivery.enqueue(app, location(35.2));
+
+    assertTrue(file.delete());
+    JSONArray saved = new JSONArray();
+    for (int i = 0; i < Delivery.LIMIT; i++) {
+      saved.put(new JSONObject(POSITION).put("lat", 10 + i));
+    }
+    write(file, saved.toString());
+    Delivery.saveNow();
+    List<Double> latitudes = savedLatitudes();
+    assertEquals(Delivery.LIMIT, latitudes.size());
+    assertEquals(12, latitudes.get(0), 0);
+    assertEquals(List.of(35.1, 35.2), latitudes.subList(Delivery.LIMIT - 2, Delivery.LIMIT));
   }
 
   @Test
@@ -480,7 +533,7 @@ public class ResumeTest {
       Delivery.reset();
       Delivery.loadPending(app, true);
       assertEquals(text, 0, Delivery.queued());
-      Delivery.saveNow();
+      Delivery.awaitWriter();
       assertFalse(text, pendingFile().exists());
 
       Delivery.enqueue(app, location(35.1));
@@ -528,23 +581,34 @@ public class ResumeTest {
   }
 
   @Test
-  public void noTemporaryFileIsLeft() throws Exception {
+  public void aTemporaryFileLeftBehindIsRemovedAtTheStart() throws Exception {
     // Left by a process that ended while it wrote.
     write(tempFile(), "[" + POSITION);
     Delivery.loadPending(app, true);
-    Delivery.saveNow();
+    Delivery.awaitWriter();
     assertFalse(tempFile().exists());
+  }
 
+  @Test
+  public void aFailedWriteLeavesNoTemporaryFile() throws Exception {
+    Delivery.loadPending(app, true);
     // It cannot take the place of a folder that is not empty.
     assertTrue(new java.io.File(pendingFile(), "a").mkdirs());
     Delivery.enqueue(app, location(35.1));
     Delivery.saveNow();
     assertTrue(pendingFile().isDirectory());
     assertFalse(tempFile().exists());
+  }
 
+  @Test
+  public void stopRemovesTheFiles() throws Exception {
+    Delivery.loadPending(app, true);
+    Delivery.awaitWriter();
+    write(pendingFile(), "[" + POSITION + "]");
     write(tempFile(), "[" + POSITION);
     Delivery.clear(app);
-    Delivery.saveNow();
+    Delivery.awaitWriter();
+    assertFalse(pendingFile().exists());
     assertFalse(tempFile().exists());
   }
 
@@ -563,8 +627,7 @@ public class ResumeTest {
       assertEquals(
           "Removed the positions kept on the device, which were broken: JSONException.",
           logs.get(0).msg);
-      // Waits until the file is removed.
-      Delivery.saveNow();
+      Delivery.awaitWriter();
     }
   }
 
