@@ -2,9 +2,11 @@ package com.t_tech_app.whereabouts_geofence;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.provider.Settings;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -27,7 +29,12 @@ final class GeofenceStore {
 
   private final SharedPreferences prefs;
 
+  /** Counts the starts of the device. */
+  private final int bootCount;
+
   GeofenceStore(@NonNull Context context) {
+    bootCount =
+        Settings.Global.getInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, 0);
     prefs = context.getSharedPreferences(NAME, Context.MODE_PRIVATE);
   }
 
@@ -54,19 +61,22 @@ final class GeofenceStore {
     prefs.edit().putString("geofences", array.toString()).apply();
     Set<String> held = heldExits();
     if (held.retainAll(geofences.keySet())) putHeldExits(held);
+    Map<String, String> last = lastTransitions();
+    if (last.keySet().retainAll(geofences.keySet())) putLastTransitions(last);
+    JSONObject asked = askedAgain();
+    boolean changed = false;
+    for (Iterator<String> it = asked.keys(); it.hasNext(); ) {
+      if (geofences.containsKey(it.next())) continue;
+      it.remove();
+      changed = true;
+    }
+    if (changed) prefs.edit().putString("askedAgain", asked.toString()).apply();
   }
 
   /** The ids of the geofences registered with the system (all of them without rotation). */
   @NonNull
   Set<String> monitored() {
-    Set<String> result = new LinkedHashSet<>();
-    try {
-      JSONArray array = new JSONArray(prefs.getString("monitored", "[]"));
-      for (int i = 0; i < array.length(); i++) result.add(array.getString(i));
-    } catch (JSONException ignored) {
-      // A damaged value counts as empty.
-    }
-    return result;
+    return ids("monitored");
   }
 
   /** The rotation mode: {@code nearest} (the default), {@code newest} or {@code none}. */
@@ -86,18 +96,63 @@ final class GeofenceStore {
    */
   @NonNull
   Set<String> heldExits() {
-    Set<String> result = new LinkedHashSet<>();
+    return ids("heldExits");
+  }
+
+  void putHeldExits(@NonNull Set<String> ids) {
+    prefs.edit().putString("heldExits", new JSONArray(ids).toString()).commit();
+  }
+
+  /**
+   * The last transition ({@code enter}, ...) of each geofence, by id, also
+   * those not reported to the app; none since it was added or replaced: not
+   * in the map. An exit counts once its check is done.
+   */
+  @NonNull
+  Map<String, String> lastTransitions() {
+    Map<String, String> result = new LinkedHashMap<>();
     try {
-      JSONArray array = new JSONArray(prefs.getString("heldExits", "[]"));
-      for (int i = 0; i < array.length(); i++) result.add(array.getString(i));
+      JSONObject o = new JSONObject(prefs.getString("lastTransitions", "{}"));
+      for (Iterator<String> it = o.keys(); it.hasNext(); ) {
+        String id = it.next();
+        result.put(id, o.getString(id));
+      }
     } catch (JSONException ignored) {
       // A damaged value counts as empty.
     }
     return result;
   }
 
-  void putHeldExits(@NonNull Set<String> ids) {
-    prefs.edit().putString("heldExits", new JSONArray(ids).toString()).commit();
+  /** Empty after a restart of the device, whose times start again. */
+  @NonNull
+  private JSONObject askedAgain() {
+    if (prefs.getInt("askedAgainBoot", 0) != bootCount) return new JSONObject();
+    try {
+      return new JSONObject(prefs.getString("askedAgain", "{}"));
+    } catch (JSONException e) {
+      return new JSONObject();
+    }
+  }
+
+  /**
+   * When geofence {@code id}, added again, was registered with an initial
+   * trigger (time since the device started), or a time long ago.
+   */
+  long askedAgain(@NonNull String id) {
+    return askedAgain().optLong(id, Integer.MIN_VALUE);
+  }
+
+  void putAskedAgain(@NonNull String id, long time) {
+    try {
+      String times = askedAgain().put(id, time).toString();
+      prefs.edit().putString("askedAgain", times).putInt("askedAgainBoot", bootCount).apply();
+    } catch (JSONException ignored) {
+      // Only thrown for invalid numbers.
+    }
+  }
+
+  void putLastTransitions(@NonNull Map<String, String> transitions) {
+    prefs.edit().putString("lastTransitions", new JSONObject(transitions).toString()).apply();
   }
 
   /** Whether a boundary region is registered. */
@@ -212,6 +267,18 @@ final class GeofenceStore {
 
   void putHandles(long dispatcher, long handler) {
     prefs.edit().putLong("dispatcher", dispatcher).putLong("handler", handler).apply();
+  }
+
+  @NonNull
+  private Set<String> ids(@NonNull String key) {
+    Set<String> result = new LinkedHashSet<>();
+    try {
+      JSONArray array = new JSONArray(prefs.getString(key, "[]"));
+      for (int i = 0; i < array.length(); i++) result.add(array.getString(i));
+    } catch (JSONException ignored) {
+      // A damaged value counts as empty.
+    }
+    return result;
   }
 
   @NonNull

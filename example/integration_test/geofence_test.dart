@@ -14,6 +14,7 @@
 // the handler after the app has ended: end the app, move the (simulated)
 // position away, and look for "geofence handler:" in the device log.
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -24,6 +25,7 @@ import 'package:whereabouts_geofence/whereabouts_geofence.dart';
 const _expect = String.fromEnvironment('EXPECT', defaultValue: 'any');
 const _keep = bool.fromEnvironment('KEEP');
 const _manual = String.fromEnvironment('MANUAL');
+const _again = bool.fromEnvironment('AGAIN', defaultValue: true);
 // How many geofences the rotation scenarios add: more than the system's
 // limit (iOS 20, Android 100), for example COUNT=105 on Android.
 const _count = int.fromEnvironment('COUNT', defaultValue: 25);
@@ -153,6 +155,170 @@ void main() {
       await sub.cancel();
       await Geofencing.removeAll();
     }, timeout: const Timeout(Duration(seconds: 240)));
+    return;
+  }
+  if (_manual == 'again') {
+    // Geofences at 35.0, 139.0 (radius 200 m), where the position starts,
+    // added again with the same content (not with AGAIN=false, for
+    // comparison). "move: <latitude>" asks for the position to move there
+    // (longitude 139.0).
+    final events = <GeofenceEvent>[];
+    late StreamSubscription<GeofenceEvent> sub;
+    setUp(() async {
+      await Geofencing.removeAll();
+      // ignore: avoid_print
+      print('move: 35.0');
+      await Future<void>.delayed(const Duration(seconds: 8));
+      events.clear();
+      sub = Geofencing.events.listen((e) {
+        events.add(e);
+        // ignore: avoid_print
+        print('event: $e');
+      });
+    });
+    tearDown(() async {
+      await sub.cancel();
+      await Geofencing.removeAll();
+    });
+
+    Geofence geofence(ExitCheck exitCheck, {Duration? dwell}) =>
+        Geofence.circle(
+          id: 'a',
+          latitude: 35,
+          longitude: 139,
+          radius: 200,
+          initialTrigger: true,
+          exitCheck: exitCheck,
+          dwell: dwell,
+        );
+    const minutes = Timeout(Duration(minutes: 3));
+    const wide = ExitCheck(margin: 1000, timeout: Duration(seconds: 5));
+
+    // Adds [g] again every [every], [times] times.
+    Future<void> again(Geofence g, int times, Duration every) async {
+      for (var i = 0; i < times; i++) {
+        if (_again) await Geofencing.add(g);
+        await Future<void>.delayed(every);
+      }
+    }
+
+    void move(double latitude) {
+      // ignore: avoid_print
+      print('move: $latitude');
+    }
+
+    Iterable<String> transitions() => events.map((e) => e.transition.name);
+
+    test('inside: one enter', () async {
+      final g = geofence(const ExitCheck());
+      // The second add comes before the first is done.
+      await Future.wait([Geofencing.add(g), if (_again) Geofencing.add(g)]);
+      await again(g, 3, const Duration(seconds: 5));
+      expect(transitions(), ['enter']);
+    }, timeout: minutes);
+
+    test(
+      'dwell goes on',
+      () async {
+        final g = geofence(
+          const ExitCheck(),
+          dwell: const Duration(seconds: 15),
+        );
+        await Geofencing.add(g);
+        await again(g, 15, const Duration(seconds: 4));
+        expect(transitions(), ['enter', 'dwell']);
+      },
+      timeout: minutes,
+      skip: !Platform.isAndroid,
+    );
+
+    test('left, not reported yet: the exit comes', () async {
+      final g = geofence(ExitCheck.off);
+      await Geofencing.add(g);
+      await Future<void>.delayed(const Duration(seconds: 8));
+      move(35.03);
+      await again(g, 8, const Duration(milliseconds: 500));
+      await Future<void>.delayed(const Duration(seconds: 40));
+      expect(transitions(), ['enter', 'exit']);
+    }, timeout: minutes);
+
+    // 1203 m from the center: past the margin, but by less than the accuracy,
+    // so that the exit is checked with a new position.
+    test('during the exit check: the exit comes', () async {
+      final g = geofence(wide);
+      await Geofencing.add(g);
+      await Future<void>.delayed(const Duration(seconds: 8));
+      move(35.01084);
+      await again(g, 100, const Duration(milliseconds: 200));
+      await Future<void>.delayed(const Duration(seconds: 15));
+      expect(transitions(), ['enter', 'exit']);
+    }, timeout: minutes);
+
+    // 700 m away the exit is held back; back inside, no enter; then the exit.
+    test('exit held back: goes on', () async {
+      final g = geofence(wide);
+      await Geofencing.add(g);
+      await Future<void>.delayed(const Duration(seconds: 8));
+      move(35.0063);
+      await Future<void>.delayed(const Duration(seconds: 20));
+      await again(g, 1, const Duration(seconds: 3));
+      move(35);
+      await Future<void>.delayed(const Duration(seconds: 20));
+      expect(transitions(), ['enter']);
+      move(35.03);
+      await Future<void>.delayed(const Duration(seconds: 30));
+      expect(transitions(), ['enter', 'exit']);
+    }, timeout: minutes);
+
+    // "location: off" and "location: on" ask for the location setting.
+    test(
+      'location off and on: the exit comes',
+      () async {
+        final g = geofence(const ExitCheck());
+        await Geofencing.add(g);
+        await Future<void>.delayed(const Duration(seconds: 8));
+        // ignore: avoid_print
+        print('location: off');
+        await Future<void>.delayed(const Duration(seconds: 10));
+        // ignore: avoid_print
+        print('location: on');
+        await Future<void>.delayed(const Duration(seconds: 10));
+        await again(g, 1, const Duration(seconds: 8));
+        expect(transitions(), ['enter']);
+        move(35.03);
+        await Future<void>.delayed(const Duration(seconds: 40));
+        expect(transitions(), ['enter', 'exit']);
+      },
+      timeout: minutes,
+      skip: !Platform.isAndroid,
+    );
+
+    test(
+      'left with location off: the exit comes once',
+      () async {
+        final g = geofence(ExitCheck.off);
+        await Geofencing.add(g);
+        await Future<void>.delayed(const Duration(seconds: 8));
+        // ignore: avoid_print
+        print('location: off');
+        await Future<void>.delayed(const Duration(seconds: 4));
+        move(35.03);
+        await Future<void>.delayed(const Duration(seconds: 4));
+        // ignore: avoid_print
+        print('location: on');
+        await Future<void>.delayed(const Duration(seconds: 4));
+        await again(g, 10, const Duration(milliseconds: 500));
+        await Future<void>.delayed(const Duration(seconds: 30));
+        expect(transitions(), ['enter', 'exit']);
+      },
+      timeout: minutes,
+      skip: !Platform.isAndroid,
+    );
+
+    tearDownAll(() {
+      // ignore: avoid_print
+      print('again: end');
+    });
     return;
   }
   if (_manual == 'confirm') {

@@ -136,7 +136,13 @@ await Geofencing.removeAll(); // every geofence of this package
 final geofences = await Geofencing.registered();
 ```
 
-Adding a geofence with the id of a registered one replaces it.
+Adding a geofence with the id of a registered one replaces it. When all its
+settings are the same too, it goes on: an `enter` or `dwell` already reported
+is not reported a second time, and an [exit check](#exit-check) in progress
+goes on. So an app can add its geofences every time it starts. To find out
+again whether the device is inside, remove the geofence and then add it with
+`initialTrigger`.
+
 `Geofencing.addAll` adds several at once: all of them or none.
 
 ### Events
@@ -197,7 +203,8 @@ background engine automatically.
 - `initialTrigger` (default `false`): when the device is already inside
   the region when the geofence is added, report `enter` at once (and, on
   Android, `dwell` after the dwell time). When false, the first event comes
-  with the next transition.
+  with the next transition. Adding the same geofence again reports only
+  what was not reported yet.
 - `dwell` (Android only): also report `dwell` once the device has stayed
   inside for this long. On iOS, adding a geofence with a dwell time throws
   `GeofenceUnsupportedException`.
@@ -419,8 +426,8 @@ void main() {
   updated or force stopped, and when the data of Google Play services is
   cleared. The package registers them again after a restart, after an
   update and whenever the app starts. Geofences added again this way do not
-  use `initialTrigger`, and transitions while they were dropped are not
-  reported.
+  use `initialTrigger`, and a transition while they were dropped is reported
+  only if your app adds the same geofence again.
 - With location, or Google Location Accuracy, turned off, adding geofences
   throws `GeofenceUnavailableException` with `serviceDisabled`, and removing
   them still works. With rotation, geofences it chooses meanwhile are

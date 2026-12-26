@@ -127,14 +127,15 @@ sealed class Geofence {
 
   /// A circle of [radius] meters around [latitude], [longitude].
   ///
-  /// - [id] names the geofence: events carry it, and adding another
+  /// - [id] names the geofence: events carry it, and adding a different
   ///   geofence with the same id replaces this one. 1 to 100 characters.
   /// - [notifyOnEnter] and [notifyOnExit] choose the transitions to report.
   /// - [initialTrigger]: when true and the device is already inside the
   ///   region when the geofence is added, an [GeofenceTransition.enter]
   ///   event follows (and on Android a [GeofenceTransition.dwell] event
   ///   after [dwell]). When false, the first event comes with the next
-  ///   transition. The same on iOS and Android.
+  ///   transition. The same on iOS and Android. Adding an equal geofence
+  ///   again reports only what was not reported yet (see `Geofencing.add`).
   /// - [dwell]: Android only. Also report [GeofenceTransition.dwell] once the
   ///   device has stayed inside for this long. Adding a geofence with a dwell
   ///   time on iOS throws a `GeofenceUnsupportedException`.
