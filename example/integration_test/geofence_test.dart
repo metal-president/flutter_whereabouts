@@ -286,6 +286,79 @@ void main() {
       expect(transitions(), ['enter', 'exit']);
     }, timeout: minutes);
 
+    // 700 m away the exit is held back; from there on, without coming back.
+    test('left from within the margin: one exit', () async {
+      await Geofencing.add(geofence(wide));
+      await Future<void>.delayed(const Duration(seconds: 8));
+      move(35.0063);
+      await Future<void>.delayed(const Duration(seconds: 25));
+      expect(transitions(), ['enter']);
+      move(35.03);
+      await Future<void>.delayed(const Duration(seconds: 40));
+      expect(transitions(), ['enter', 'exit']);
+    }, timeout: minutes);
+
+    // Beyond the limit, a far geofence makes room for the margin's region.
+    test('margin beyond the limit: one exit, none lost', () async {
+      final limit = (await Geofencing.capabilities()).systemLimit;
+      await Geofencing.addAll([
+        for (var i = 1; i <= limit; i++)
+          Geofence.circle(
+            id: 'far$i',
+            latitude: 36 + i / 50,
+            longitude: 139,
+            radius: 200,
+          ),
+        geofence(wide),
+      ]);
+      await Future<void>.delayed(const Duration(seconds: 10));
+      move(35.0063);
+      await Future<void>.delayed(const Duration(seconds: 25));
+      expect(transitions(), ['enter']);
+      move(35.03);
+      await Future<void>.delayed(const Duration(seconds: 40));
+      expect(transitions(), ['enter', 'exit']);
+      expect(await Geofencing.registered(), hasLength(limit + 1));
+      move(35);
+      await Future<void>.delayed(const Duration(seconds: 25));
+      expect(transitions(), ['enter', 'exit', 'enter']);
+    }, timeout: minutes);
+
+    // Within the margin, changed or removed: only what the app added is left.
+    test('changed within the margin: the new circle', () async {
+      await Geofencing.add(geofence(wide));
+      await Future<void>.delayed(const Duration(seconds: 8));
+      move(35.0063);
+      await Future<void>.delayed(const Duration(seconds: 15));
+      expect(await Geofencing.registered(), [geofence(wide)]);
+      await Geofencing.add(geofence(ExitCheck.off));
+      await Future<void>.delayed(const Duration(seconds: 10));
+      expect(transitions(), ['enter']);
+      move(35);
+      await Future<void>.delayed(const Duration(seconds: 20));
+      expect(transitions(), ['enter', 'enter']);
+      move(35.0063);
+      await Future<void>.delayed(const Duration(seconds: 20));
+      expect(transitions(), ['enter', 'enter', 'exit']);
+    }, timeout: minutes);
+
+    // After the exit from the margin, the geofence has its own circle again.
+    test('back into the margin after the exit: no enter', () async {
+      await Geofencing.add(geofence(wide));
+      await Future<void>.delayed(const Duration(seconds: 8));
+      move(35.0063);
+      await Future<void>.delayed(const Duration(seconds: 15));
+      move(35.03);
+      await Future<void>.delayed(const Duration(seconds: 25));
+      expect(transitions(), ['enter', 'exit']);
+      move(35.0063);
+      await Future<void>.delayed(const Duration(seconds: 20));
+      expect(transitions(), ['enter', 'exit']);
+      move(35);
+      await Future<void>.delayed(const Duration(seconds: 20));
+      expect(transitions(), ['enter', 'exit', 'enter']);
+    }, timeout: minutes);
+
     // After more than a minute Android registers it again.
     test('without initialTrigger: no enter', () async {
       // Until the system knows that the device is inside: right after a move
@@ -422,6 +495,48 @@ void main() {
       expect(events, first ? ['enter', 'dwell'] : ['dwell']);
       await sub.cancel();
       await Geofencing.removeAll();
+    }, timeout: const Timeout(Duration(minutes: 3)));
+    return;
+  }
+  if (_manual == 'heldend') {
+    // An exit held back while the app is not running. Start the app at 35.0,
+    // 139.0; after "ready" end its process, move 700 m away (35.0063, 139.0),
+    // within the margin, end the process again, and move 3.3 km away (35.03,
+    // 139.0). Then start the app: the exit must have come once.
+    test('exit held back across starts', () async {
+      final events = <String>[];
+      final sub = Geofencing.events.listen((e) {
+        events.add(e.transition.name);
+        // ignore: avoid_print
+        print('event: $e');
+      });
+      final first = !(await Geofencing.registered()).any((g) => g.id == 'h');
+      if (first) {
+        await Geofencing.removeAll();
+        await Geofencing.add(
+          Geofence.circle(
+            id: 'h',
+            latitude: 35,
+            longitude: 139,
+            radius: 200,
+            initialTrigger: true,
+            exitCheck: const ExitCheck(
+              margin: 1000,
+              timeout: Duration(seconds: 5),
+            ),
+          ),
+        );
+        while (events.isEmpty) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+        // ignore: avoid_print
+        print('ready');
+      }
+      await Future<void>.delayed(const Duration(seconds: 15));
+      // ignore: avoid_print
+      print('events: $events');
+      if (!first) await Geofencing.removeAll();
+      await sub.cancel();
     }, timeout: const Timeout(Duration(minutes: 3)));
     return;
   }

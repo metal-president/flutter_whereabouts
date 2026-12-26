@@ -41,8 +41,11 @@ enum GeofenceRotation {
 /// position, for at most [timeout]. The exit is reported when that position
 /// is at least [margin] outside the region. Otherwise it is not reported:
 /// the device counts as still inside, and the system watches for the next
-/// transition (an enter that would follow is not reported either). When no
-/// position comes, [reportIfUnknown] decides.
+/// transition (an enter that would follow is not reported either). With a
+/// [margin], it also watches a second circle, larger by the margin, so that a
+/// device that stops between the border and the margin and then goes on is
+/// noticed. That takes one more region meanwhile, so add fewer geofences than
+/// the system's limit. When no position comes, [reportIfUnknown] decides.
 @immutable
 final class ExitCheck {
   /// Checks exits; the defaults suit most regions.

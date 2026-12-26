@@ -17,6 +17,8 @@ import android.os.Build;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import com.google.android.gms.common.ConnectionResult;
+import com.google.android.gms.common.GoogleApiAvailability;
 import com.google.android.gms.common.internal.safeparcel.SafeParcelable;
 import com.google.android.gms.common.internal.safeparcel.SafeParcelableSerializer;
 import com.google.android.gms.location.FusedLocationProviderClient;
@@ -60,6 +62,9 @@ public class AddAgainTest {
   /** What the system has registered. */
   private final Map<String, Geofence> system = new LinkedHashMap<>();
 
+  /** What was last asked to be registered. */
+  private final Map<String, Geofence> asked = new LinkedHashMap<>();
+
   /** Registering these fails. */
   private final Set<String> refused = new HashSet<>();
 
@@ -100,6 +105,7 @@ public class AddAgainTest {
               return fix.getTask();
             });
     GeofenceBackend.positions = c -> positions;
+    GeofenceBackend.services = c -> ConnectionResult.SUCCESS;
   }
 
   @After
@@ -113,6 +119,8 @@ public class AddAgainTest {
     Serial.reset();
     GeofenceBackend.geofencing = LocationServices::getGeofencingClient;
     GeofenceBackend.positions = LocationServices::getFusedLocationProviderClient;
+    GeofenceBackend.services =
+        GoogleApiAvailability.getInstance()::isGooglePlayServicesAvailable;
   }
 
   private interface Calls {
@@ -148,6 +156,7 @@ public class AddAgainTest {
     if ((trigger & GeofencingRequest.INITIAL_TRIGGER_EXIT) != 0) triggers.add("exit");
     if ((trigger & GeofencingRequest.INITIAL_TRIGGER_DWELL) != 0) triggers.add("dwell");
     for (Geofence g : request.getGeofences()) {
+      asked.put(g.getRequestId(), g);
       log.add(g.getRequestId() + (trigger == 0 ? "" : ":" + String.join(",", triggers)));
     }
     TaskCompletionSource<Void> source = new TaskCompletionSource<>();
@@ -624,8 +633,7 @@ public class AddAgainTest {
     idle();
     log.clear();
     add(spec("a"));
-    // (Tests have no Google Play services: the removal is left to the add.)
-    assertEquals(List.of("-all", "a:enter,dwell"), log);
+    assertEquals(List.of("a:enter,dwell"), log);
   }
 
   @Test
@@ -1052,5 +1060,473 @@ public class AddAgainTest {
     assertEquals(FAILED, add(specs));
     assertEquals(Set.of("a"), system.keySet());
     assertEquals(Set.of("a"), store.heldExits());
+  }
+
+  // Exits held back with a margin: the geofence at "a" has a radius of 200 m
+  // and a margin of 50 m.
+
+  private static JSONObject marginJson(String id) throws Exception {
+    return json(id).put("exitCheck", new JSONObject().put("margin", 50));
+  }
+
+  private static GeofenceSpec margin(String id) throws Exception {
+    return GeofenceSpec.parse(marginJson(id));
+  }
+
+  /** The radius of the circle that the system has for {@code id}. */
+  private int circle(String id) {
+    return Math.round(system.get(id).getRadius());
+  }
+
+  private static final String WATCH = GeofenceBackend.watchId("a");
+
+  /** An exit reported {@code north} meters north of the center. */
+  private List<String> exitAt(double north, String id) {
+    return transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(north, 5), id);
+  }
+
+  /** Adds {@code spec}, enters it, and holds back its exit 30 m outside. */
+  private void holdBack(GeofenceSpec spec) {
+    assertEquals(OK, add(spec));
+    assertEquals(List.of("a:enter"), enter("a"));
+    assertEquals(List.of(), exitAt(230, "a"));
+    fix(at(230, 5));
+  }
+
+  /** What an exit held back leaves: its geofence as it was. */
+  private void assertOnlyTheGeofence() {
+    assertEquals(Set.of("a"), system.keySet());
+    assertEquals(Set.of("a"), store.monitored());
+    assertEquals(Set.of(), store.heldExits());
+  }
+
+  @Test
+  public void heldBackTheExitFromTheMarginIsReported() throws Exception {
+    holdBack(margin("a"));
+    assertEquals(250, circle(WATCH));
+    // The device may have gone on during the check.
+    assertTrue(log.contains(WATCH + ":exit"));
+    assertEquals(200, circle("a"));
+    assertEquals(List.of("a:exit"), exitAt(300, WATCH));
+    assertOnlyTheGeofence();
+    assertEquals(List.of("a:enter"), enter("a"));
+    assertEquals(List.of("a:exit"), exitAt(300, "a"));
+  }
+
+  @Test
+  public void anExitFromTheMarginIsReportedOnce() throws Exception {
+    holdBack(margin("a"));
+    Geofence watch = system.get(WATCH);
+    List<String> events = transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(260, 100), WATCH);
+    assertEquals(List.of(), transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(260, 100), WATCH));
+    fix(at(270, 5));
+    assertEquals(List.of("a:exit"), events);
+    assertOnlyTheGeofence();
+    system.put(WATCH, watch);
+    assertEquals(List.of(), exitAt(300, WATCH));
+  }
+
+  @Test
+  public void bothExitsAreReportedOnce() throws Exception {
+    holdBack(margin("a"));
+    assertEquals(List.of("a:exit"), exitAt(300, WATCH));
+    assertEquals(List.of(), exitAt(300, "a"));
+    assertEquals(List.of("a:enter"), enter("a"));
+    assertEquals(List.of("a:exit"), exitAt(300, "a"));
+  }
+
+  @Test
+  public void bothExitsInOneBroadcastAreReportedOnce() throws Exception {
+    holdBack(margin("a"));
+    assertEquals(
+        List.of("a:exit"),
+        transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(300, 5), "a", WATCH));
+    assertOnlyTheGeofence();
+  }
+
+  @Test
+  public void bothExitsInOneBroadcastAreCheckedOnce() throws Exception {
+    holdBack(margin("a"));
+    List<String> events =
+        transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(260, 100), WATCH, "a");
+    fix(at(300, 5));
+    assertEquals(List.of("a:exit"), events);
+    assertOnlyTheGeofence();
+  }
+
+  @Test
+  public void backInsideWhileHeldBackNothingIsReported() throws Exception {
+    holdBack(margin("a"));
+    assertEquals(List.of(), enter("a"));
+    assertOnlyTheGeofence();
+    assertEquals(List.of("a:exit"), exitAt(300, "a"));
+    assertEquals(List.of("a:enter"), enter("a"));
+  }
+
+  @Test
+  public void backInsideDuringTheSecondCheckNothingIsReported() throws Exception {
+    holdBack(margin("a"));
+    List<String> events = transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(260, 100), WATCH);
+    assertEquals(List.of(), enter("a"));
+    fix(null);
+    assertEquals(List.of(), events);
+    assertOnlyTheGeofence();
+    assertEquals(List.of("a:exit"), exitAt(300, "a"));
+  }
+
+  @Test
+  public void anExitOfTheMarginDuringACheckIsNotLost() throws Exception {
+    holdBack(margin("a"));
+    exitAt(230, "a");
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(260, 100), WATCH);
+    log.clear();
+    fix(at(230, 5));
+    // Asked for again.
+    assertTrue(log.contains(WATCH + ":exit"));
+    assertEquals(List.of("a:exit"), exitAt(500, WATCH));
+  }
+
+  @Test
+  public void whenTheProcessEndsDuringTheSecondCheckTheExitStaysHeldBack() throws Exception {
+    holdBack(margin("a"));
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(260, 100), WATCH);
+    assertEquals(Set.of("a"), store.heldExits());
+    // The app starts and adds it: the exit from the margin is asked for.
+    later();
+    log.clear();
+    add(margin("a"));
+    assertTrue(log.contains(WATCH + ":exit"));
+  }
+
+  @Test
+  public void heldBackTheAppGetsTheRadiusItAdded() throws Exception {
+    holdBack(margin("a"));
+    assertEquals(Set.of("a"), store.geofences().keySet());
+    assertEquals(200, store.geofences().get("a").radius, 0);
+  }
+
+  @Test
+  public void heldBackAndAddedAgainTheExitStillComes() throws Exception {
+    holdBack(margin("a"));
+    later();
+    log.clear();
+    add(margin("a"));
+    assertTrue(log.contains(WATCH + ":exit"));
+    assertEquals(250, circle(WATCH));
+    assertEquals(List.of("a:exit"), exitAt(300, WATCH));
+    assertOnlyTheGeofence();
+  }
+
+  @Test
+  public void heldBackAndReplacedTheMarginIsNotWatched() throws Exception {
+    holdBack(margin("a"));
+    Geofence watch = system.get(WATCH);
+    add(GeofenceSpec.parse(marginJson("a").put("radius", 300.0)));
+    assertEquals(300, circle("a"));
+    assertOnlyTheGeofence();
+    // Late.
+    system.put(WATCH, watch);
+    assertEquals(List.of(), exitAt(400, WATCH));
+    assertEquals(List.of("a:enter"), enter("a"));
+  }
+
+  @Test
+  public void replacedDuringTheCheckTheMarginIsNotWatched() throws Exception {
+    add(margin("a"));
+    enter("a");
+    exitAt(230, "a");
+    slow = true;
+    add(margin("b"));
+    fix(at(230, 5));
+    add(GeofenceSpec.parse(marginJson("a").put("radius", 300.0)));
+    slow = false;
+    answer();
+    assertEquals(300, circle("a"));
+    assertEquals(Set.of("a", "b"), system.keySet());
+    assertEquals(Set.of(), store.heldExits());
+  }
+
+  @Test
+  public void heldBackAndRemovedNothingIsLeft() throws Exception {
+    holdBack(margin("a"));
+    GeofenceBackend.remove(context, List.of("a"), (code, fields) -> {});
+    idle();
+    assertEquals(Map.of(), system);
+    assertEquals(Set.of(), store.heldExits());
+  }
+
+  @Test
+  public void removedWhileTheRegistrationsAreNotKnownNothingIsLeft() throws Exception {
+    holdBack(margin("a"));
+    store.markStale();
+    GeofenceBackend.remove(context, List.of("a"), (code, fields) -> {});
+    idle();
+    assertEquals(Map.of(), system);
+  }
+
+  @Test
+  public void afterARestartOfTheDeviceTheExitStillComes() throws Exception {
+    holdBack(margin("a"));
+    system.clear();
+    log.clear();
+    GeofenceBackend.registerAgain(context, () -> {});
+    idle();
+    assertTrue(log.contains(WATCH + ":exit"));
+    assertEquals(250, circle(WATCH));
+    assertEquals(List.of("a:exit"), exitAt(300, WATCH));
+    assertOnlyTheGeofence();
+  }
+
+  @Test
+  public void afterTheProcessEndedBeforeTheMarginWasWatchedItIs() throws Exception {
+    add(margin("a"));
+    enter("a");
+    store.putHeldExits(Set.of("a"));
+    later();
+    add(margin("a"));
+    assertEquals(250, circle(WATCH));
+  }
+
+  @Test
+  public void whenTheMarginIsRefusedTheNextAddWatchesIt() throws Exception {
+    add(margin("a"));
+    enter("a");
+    exitAt(230, "a");
+    refused.add(WATCH);
+    fix(at(230, 5));
+    assertEquals(Set.of("a"), system.keySet());
+    refused.clear();
+    add(margin("a"));
+    assertEquals(250, circle(WATCH));
+    assertEquals(List.of("a:exit"), exitAt(300, WATCH));
+  }
+
+  @Test
+  public void aFailedAddWatchesTheMarginAgain() throws Exception {
+    holdBack(margin("a"));
+    refused.add("c");
+    GeofenceSpec larger = GeofenceSpec.parse(marginJson("a").put("radius", 300.0));
+    assertEquals(FAILED, add(larger, margin("c")));
+    assertEquals(200, circle("a"));
+    assertEquals(250, circle(WATCH));
+    assertEquals(Set.of("a"), store.heldExits());
+    assertEquals(List.of("a:exit"), exitAt(300, WATCH));
+  }
+
+  private static GeofenceSpec[] others(int count, double north) throws Exception {
+    GeofenceSpec[] others = new GeofenceSpec[count];
+    for (int i = 0; i < count; i++) {
+      others[i] = GeofenceSpec.parse(json("n" + i).put("latitude", 35.0 + north / 111_000.0));
+    }
+    return others;
+  }
+
+  @Test
+  public void theRotationKeepsOneHeldBack() throws Exception {
+    position = at(0, 5);
+    holdBack(margin("a"));
+    // All nearer to the device than "a".
+    position = at(230, 5);
+    assertEquals(OK, add(others(GeofenceBackend.SYSTEM_LIMIT, 445)));
+    assertEquals(GeofenceBackend.SYSTEM_LIMIT, system.size());
+    assertEquals(250, circle(WATCH));
+    assertEquals(List.of("a:exit"), exitAt(300, WATCH));
+  }
+
+  @Test
+  public void theNearestRotationMakesRoomForTheMargin() throws Exception {
+    position = at(0, 5);
+    assertEquals(OK, add(others(GeofenceBackend.SYSTEM_LIMIT, 20_000)));
+    holdBack(margin("a"));
+    assertEquals(GeofenceBackend.SYSTEM_LIMIT, system.size());
+    assertEquals(250, circle(WATCH));
+    assertTrue(system.containsKey(Rotation.BOUNDARY_ID));
+    assertEquals(List.of("a:exit"), exitAt(300, WATCH));
+    // As before, with the region for the boundary.
+    assertEquals(GeofenceBackend.SYSTEM_LIMIT - 1, store.monitored().size());
+    assertEquals(GeofenceBackend.SYSTEM_LIMIT, system.size());
+    assertFalse(system.containsKey(WATCH));
+  }
+
+  @Test
+  public void whenAllFitNoGeofenceIsLeftOutForTheMargin() throws Exception {
+    for (String mode : List.of(Rotation.NEAREST, Rotation.NONE)) {
+      store.putRotation(mode);
+      assertEquals(OK, add(others(GeofenceBackend.SYSTEM_LIMIT - 1, 20_000)));
+      holdBack(margin("a"));
+      assertEquals(GeofenceBackend.SYSTEM_LIMIT, store.monitored().size());
+      assertEquals(GeofenceBackend.SYSTEM_LIMIT, system.size());
+      assertFalse(system.containsKey(WATCH));
+      assertFalse(system.containsKey(Rotation.BOUNDARY_ID));
+      // With one region free, there is one for it.
+      GeofenceBackend.remove(context, List.of("n0"), (code, fields) -> {});
+      idle();
+      assertEquals(250, circle(WATCH));
+      GeofenceBackend.remove(context, List.of("a"), (code, fields) -> {});
+      idle();
+    }
+  }
+
+  @Test
+  public void heldBackAgainTheCircleReachesPastThePositionOfTheSystem() throws Exception {
+    holdBack(margin("a"));
+    // At once: the system takes the device for farther away than it is.
+    assertEquals(List.of(), transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(600, 500), WATCH));
+    fix(at(240, 5));
+    assertEquals(700, circle(WATCH), 5);
+    assertEquals(List.of("a:exit"), exitAt(800, WATCH));
+    assertOnlyTheGeofence();
+  }
+
+  @Test
+  public void anExitOfTheMarginBeforeTheAnswerIsNotLost() throws Exception {
+    add(margin("a"));
+    enter("a");
+    exitAt(230, "a");
+    slow = true;
+    fix(at(230, 5));
+    // The system has it, and reports its exit, before it answers.
+    system.put(WATCH, asked.containsKey(WATCH) ? asked.get(WATCH) : system.get("a"));
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(260, 100), WATCH);
+    fix(at(240, 5));
+    log.clear();
+    slow = false;
+    answer();
+    assertTrue(log.contains(WATCH + ":exit"));
+    assertEquals(List.of("a:exit"), exitAt(500, WATCH));
+  }
+
+  @Test
+  public void refusedAgainTheCircleOfBeforeIsRemovedWithTheGeofence() throws Exception {
+    holdBack(margin("a"));
+    refused.add(WATCH);
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(260, 100), WATCH);
+    fix(at(240, 5));
+    assertEquals(Set.of("a", WATCH), system.keySet());
+    GeofenceBackend.remove(context, List.of("a"), (code, fields) -> {});
+    idle();
+    assertEquals(Map.of(), system);
+  }
+
+  @Test
+  public void farAwayWithoutAPositionTheChecksEndSoon() throws Exception {
+    JSONObject check = new JSONObject().put("margin", 50).put("reportIfUnknown", false);
+    holdBack(GeofenceSpec.parse(json("a").put("exitCheck", check)));
+    int checks = 0;
+    // The system goes on reporting the exit of each circle that ends before 10 km.
+    while (circle(WATCH) < 10_000) {
+      transition(Geofence.GEOFENCE_TRANSITION_EXIT, null, WATCH);
+      fix(null);
+      assertTrue(++checks < 10);
+    }
+  }
+
+  @Test
+  public void afterAnotherVisitTheCircleIsAsWideAsTheMargin() throws Exception {
+    holdBack(margin("a"));
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(260, 100), WATCH);
+    assertEquals(List.of(), enter("a"));
+    exitAt(230, "a");
+    fix(at(230, 5));
+    assertEquals(250, circle(WATCH));
+  }
+
+  @Test
+  public void afterLocationWasOffTheMarginIsWatchedAgain() throws Exception {
+    holdBack(margin("a"));
+    system.clear();
+    GeofenceBackend.locationChanged();
+    add(margin("a"));
+    assertEquals(Set.of("a", WATCH), system.keySet());
+  }
+
+  @Test
+  public void whenOnlyTheMarginIsRefusedTheGeofencesAreRegistered() throws Exception {
+    holdBack(margin("a"));
+    refused.add(WATCH);
+    system.clear();
+    GeofenceBackend.registerAgain(context, () -> {});
+    idle();
+    assertEquals(Set.of("a"), system.keySet());
+    assertEquals(0, store.stale());
+    assertEquals(OK, add(margin("a"), margin("b")));
+    assertEquals(Set.of("a", "b"), system.keySet());
+    refused.clear();
+    add(margin("c"));
+    assertEquals(250, circle(WATCH));
+  }
+
+  @Test
+  public void aCheckThatTakesLongDoesNotShrinkTheCircle() throws Exception {
+    JSONObject check = new JSONObject().put("margin", 50).put("reportIfUnknown", false);
+    holdBack(GeofenceSpec.parse(json("a").put("exitCheck", check)));
+    int before = 250;
+    for (int i = 0; i < 3; i++) {
+      sleep(40_000);
+      transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(600, 500), WATCH);
+      sleep(25_000);
+      fix(null);
+      assertTrue(circle(WATCH) >= before + 100);
+      before = circle(WATCH);
+    }
+  }
+
+  @Test
+  public void withoutALocationTheNearestRotationAsksForOne() throws Exception {
+    position = at(0, 5);
+    JSONObject check = new JSONObject().put("margin", 50).put("reportIfUnknown", false);
+    assertEquals(OK, add(others(GeofenceBackend.SYSTEM_LIMIT, 20_000)));
+    assertEquals(OK, add(GeofenceSpec.parse(json("a").put("exitCheck", check))));
+    enter("a");
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, null, "a");
+    fix(null);
+    if (!system.containsKey(WATCH)) fix(at(230, 5));
+    assertEquals(250, circle(WATCH));
+    assertEquals(GeofenceBackend.SYSTEM_LIMIT, system.size());
+  }
+
+  @Test
+  public void heldBackAgainLaterTheCircleStaysAsWideAsTheMargin() throws Exception {
+    holdBack(margin("a"));
+    sleep(GeofenceBackend.AT_ONCE_MILLIS);
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(600, 500), WATCH);
+    fix(at(240, 5));
+    assertEquals(250, circle(WATCH));
+  }
+
+  @Test
+  public void anotherExitOfTheGeofenceDoesNotWidenTheCircle() throws Exception {
+    holdBack(margin("a"));
+    exitAt(230, "a");
+    fix(at(230, 5));
+    assertEquals(250, circle(WATCH));
+  }
+
+  @Test
+  public void addedAgainLaterTheCircleIsAsWideAsTheMargin() throws Exception {
+    holdBack(margin("a"));
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(600, 500), WATCH);
+    fix(at(240, 5));
+    later();
+    add(margin("a"));
+    assertEquals(250, circle(WATCH));
+  }
+
+  @Test
+  public void anIdOfAnyLengthCanBeWatched() {
+    assertTrue(GeofenceBackend.watchId("x".repeat(100)).length() <= 100);
+  }
+
+  @Test
+  public void withoutAMarginAnExitHeldBackKeepsItsCircle() throws Exception {
+    add(spec("a"));
+    enter("a");
+    uncertainExit("a");
+    log.clear();
+    fix(at(150, 5));
+    assertEquals(List.of("a"), log);
+    assertEquals(200, circle("a"));
+    assertEquals(List.of(), enter("a"));
+    assertEquals(Set.of(), store.heldExits());
   }
 }

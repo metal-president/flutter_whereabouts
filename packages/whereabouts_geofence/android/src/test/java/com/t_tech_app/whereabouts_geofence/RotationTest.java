@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -70,13 +71,36 @@ public class RotationTest {
   }
 
   @Test
+  public void thoseWithAnExitHeldBackAreChosenFirst() {
+    List<GeofenceSpec> all =
+        List.of(
+            north("a", 1, 100),
+            north("b", 2, 100),
+            north("c", 3, 100),
+            north("d", 4, 100),
+            north("e", 5, 100));
+    double[] here = {0, 0};
+    // One region for "c", "a", the boundary, and the exit of "c" each.
+    Rotation.Selection s = Rotation.select(all, 4, here, Rotation.NEAREST, Set.of("c"), Set.of());
+    assertEquals(List.of("c", "a"), new ArrayList<>(s.ids));
+    assertEquals(1900, s.boundary.radius, 2);
+    // One left out is farther than others left out: they must not be entered
+    // unnoticed.
+    s = Rotation.select(all, 2, here, Rotation.NEAREST, Set.of("c", "d"), Set.of());
+    assertEquals(List.of("c"), new ArrayList<>(s.ids));
+    assertEquals(900, s.boundary.radius, 2);
+    s = Rotation.select(all, 3, null, Rotation.NEAREST, Set.of("c"), Set.of());
+    assertEquals(List.of("c", "a"), new ArrayList<>(s.ids));
+  }
+
+  @Test
   public void newestChoosesTheLastAddedWithoutBoundary() {
     List<GeofenceSpec> all =
         List.of(north("a", 1, 100), north("b", 2, 100), north("c", 3, 100), north("d", 4, 100));
-    Rotation.Selection s = Rotation.select(all, 2, new double[] {0, 0}, Rotation.NEWEST);
+    Rotation.Selection s = Rotation.select(all, 2, new double[] {0, 0}, Rotation.NEWEST, Set.of(), Set.of());
     assertEquals(List.of("c", "d"), new ArrayList<>(s.ids));
     assertNull(s.boundary);
-    s = Rotation.select(all, 2, null, Rotation.NONE);
+    s = Rotation.select(all, 2, null, Rotation.NONE, Set.of(), Set.of());
     assertEquals(List.of("a", "b"), new ArrayList<>(s.ids));
     assertTrue(Rotation.isMode("newest"));
     assertFalse(Rotation.isMode("farthest"));
@@ -129,5 +153,73 @@ public class RotationTest {
     assertFalse(GeofenceSpec.parse(StoreTest.spec("b")).checkExit);
     GeofenceSpec again = GeofenceSpec.parse(checked.toJson());
     assertEquals(50, again.checkMargin, 0);
+  }
+
+  /** Geofences of 100 m, {@code north[i]} meters north of the device. */
+  private static List<GeofenceSpec> at(double... north) throws Exception {
+    List<GeofenceSpec> all = new ArrayList<>();
+    for (int i = 0; i < north.length; i++) {
+      all.add(
+          GeofenceSpec.parse(
+              new JSONObject()
+                  .put("id", "g" + i)
+                  .put("latitude", 35 + north[i] / 111_195)
+                  .put("longitude", 139)
+                  .put("radius", 100)));
+    }
+    return all;
+  }
+
+  private static Set<String> chosen(List<GeofenceSpec> all, int available, String... held) {
+    Rotation.Selection s =
+        Rotation.select(all, available, new double[] {35, 139}, "nearest", Set.of(held), Set.of());
+    assertTrue(s.ids.size() + (s.boundary == null ? 0 : 1) <= available);
+    return s.ids;
+  }
+
+  @Test
+  public void makesRoomForThoseWithAnExitHeldBack() throws Exception {
+    List<GeofenceSpec> all = at(120, 3000, 4000, 5000);
+    assertEquals(Set.of("g0"), chosen(all, 3, "g0"));
+    Rotation.Selection s =
+        Rotation.select(all, 3, new double[] {35, 139}, "nearest", Set.of("g0"), Set.of());
+    assertEquals(2900, s.boundary.radius, 5);
+  }
+
+  @Test
+  public void leavesNoneOutForAnExitHeldBackWhenAllFit() throws Exception {
+    List<GeofenceSpec> all = at(120, 3000, 4000, 5000);
+    assertEquals(Set.of("g0", "g1", "g2", "g3"), chosen(all, 5, "g0"));
+    assertEquals(Set.of("g0", "g1", "g2", "g3"), chosen(all, 4, "g0"));
+  }
+
+  @Test
+  public void leavesNoneOutThatIsHeldOrThatTheDeviceIsIn() throws Exception {
+    // Inside g3; no room for a region more for each held.
+    assertEquals(
+        Set.of("g0", "g1", "g2", "g3"),
+        chosen(at(120, 130, 140, 10, 9000, 9000), 5, "g0", "g1", "g2"));
+  }
+
+  @Test
+  public void leavesNoneOutThatWasEnteredLast() throws Exception {
+    List<GeofenceSpec> all = at(120, 3000, 4000, 5000);
+    double[] here = {35, 139};
+    Rotation.Selection s =
+        Rotation.select(all, 3, here, "nearest", Set.of("g0"), Set.of("g3"));
+    assertEquals(Set.of("g0", "g3"), s.ids);
+    assertEquals(2900, s.boundary.radius, 5);
+    // Without an exit held back, only the distance counts.
+    s = Rotation.select(all, 3, here, "nearest", Set.of(), Set.of("g3"));
+    assertEquals(Set.of("g0", "g1"), s.ids);
+  }
+
+  @Test
+  public void withoutRotationMakesNoRoom() throws Exception {
+    List<GeofenceSpec> all = at(120, 3000, 4000);
+    for (String mode : List.of("none", "newest")) {
+      assertEquals(
+          2, Rotation.select(all, 2, new double[] {35, 139}, mode, Set.of("g0"), Set.of()).ids.size());
+    }
   }
 }
