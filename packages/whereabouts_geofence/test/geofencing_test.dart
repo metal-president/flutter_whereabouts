@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whereabouts_geofence/testing.dart';
 import 'package:whereabouts_geofence/whereabouts_geofence.dart';
@@ -228,6 +229,27 @@ void main() {
 
       await Geofencing.setBackgroundHandler(null);
       expect(fake.handler, isNull);
+    });
+
+    test('emit reports what the handler throws and goes on', () async {
+      final previous = FlutterError.onError;
+      final errors = <FlutterErrorDetails>[];
+      FlutterError.onError = errors.add;
+      addTearDown(() => FlutterError.onError = previous);
+
+      final events = <String>[];
+      final sub = Geofencing.events.listen((e) => events.add(e.id));
+      await Geofencing.setBackgroundHandler((_) async => throw StateError('a'));
+      await fake.emit(_event('home', GeofenceTransition.enter));
+      await Geofencing.setBackgroundHandler((_) => throw StateError('b'));
+      await fake.emit(_event('work', GeofenceTransition.enter));
+      expect(events, ['home', 'work']);
+      expect(errors.map((e) => '${e.exception}'), [
+        'Bad state: a',
+        'Bad state: b',
+      ]);
+      expect(errors.first.library, 'whereabouts_geofence');
+      await sub.cancel();
     });
   });
 

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import '../exceptions.dart';
 import '../geofence.dart';
 import '../platform.dart';
@@ -73,9 +75,26 @@ class FakeGeofencing extends GeofencingPlatform {
 
   /// Delivers [event] as the system would: to the [handler] (awaited), then
   /// to `Geofencing.events`. The geofence need not be registered.
+  ///
+  /// What the handler throws is reported to `FlutterError.onError`, as on the
+  /// devices, and not thrown here. So a failing `expect` in the handler does
+  /// not fail the test: check what the handler did after this call, or set
+  /// `FlutterError.onError` in the test.
   Future<void> emit(GeofenceEvent event) async {
-    await handler?.call(event);
-    _controller.add(event);
+    try {
+      await handler?.call(event);
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'whereabouts_geofence',
+          context: ErrorDescription('while handling a geofence event'),
+        ),
+      );
+    } finally {
+      _controller.add(event);
+    }
   }
 
   @override
