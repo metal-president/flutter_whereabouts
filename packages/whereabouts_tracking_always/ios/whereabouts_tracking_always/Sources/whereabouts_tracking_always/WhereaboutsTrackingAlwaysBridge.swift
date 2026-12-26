@@ -136,6 +136,7 @@ public final class WhereaboutsTrackingAlwaysBridge: NSObject {
       return
     }
     BackgroundThread.shared.run {
+      Store.shared.readAgain()
       Sessions.shared.start(key: key, config: config, port: target)
     }
   }
@@ -174,7 +175,10 @@ public final class WhereaboutsTrackingAlwaysBridge: NSObject {
 
   /// Ends every session (code 12) and the tracking after the app has ended.
   @objc public static func stopAll() {
-    BackgroundThread.shared.sync { Sessions.shared.stopAll() }
+    BackgroundThread.shared.sync {
+      Store.shared.readAgain(resume: false)
+      Sessions.shared.stopAll()
+    }
   }
 
   /// Why and when the tracking last ended, as JSON
@@ -182,27 +186,39 @@ public final class WhereaboutsTrackingAlwaysBridge: NSObject {
   /// or nil.
   @objc public static func lastEnd() -> String? {
     var json: String?
-    BackgroundThread.shared.sync { json = Store.shared.lastEndJSON }
+    BackgroundThread.shared.sync {
+      Store.shared.readAgain()
+      json = Store.shared.lastEndJSON
+    }
     return json
   }
 
   /// Whether a session or the tracking after the app has ended runs.
   @objc public static func isRunning() -> Bool {
     var running = false
-    BackgroundThread.shared.sync { running = Sessions.shared.isRunning }
+    BackgroundThread.shared.sync {
+      Store.shared.readAgain()
+      running = Sessions.shared.isRunning
+    }
     return running
   }
 
   /// Stores the callback handles of the Dart dispatcher and handler (0 and 0
   /// to clear them).
   @objc public static func storeHandles(_ dispatcher: Int64, handler: Int64) {
-    BackgroundThread.shared.sync { Store.shared.setHandles(dispatcher: dispatcher, handler: handler) }
+    BackgroundThread.shared.sync {
+      Store.shared.readAgain()
+      Store.shared.setHandles(dispatcher: dispatcher, handler: handler)
+    }
   }
 
   /// The stored handler's callback handle, or 0.
   @objc public static func handlerHandle() -> Int64 {
     var handle: Int64 = 0
-    BackgroundThread.shared.sync { handle = Store.shared.handler }
+    BackgroundThread.shared.sync {
+      Store.shared.readAgain()
+      handle = Store.shared.handler
+    }
     return handle
   }
 
@@ -492,8 +508,7 @@ final class Sessions {
       entry.keeper.stop()
       entry.port.send(.stopped)
     }
-    // Recorded only if tracking was set up.
-    if Store.shared.active != nil { Store.shared.recordEnd("stopped") }
+    Store.shared.recordStop()
     stopTracker()
     Delivery.shared.clear()
   }

@@ -407,6 +407,9 @@ The limits of whereabouts_tracking apply, and these:
 
 - iOS starts the app again after the system has ended it; after the user
   has swiped it away, iOS may not start it again until the user opens it.
+- After the device restarts, the tracking goes on once the device has been
+  unlocked for the first time and the app runs: the stored settings cannot
+  be read before.
 - iOS starts the app again only while Background App Refresh is on, for
   the app and for the device. Low Power Mode turns it off.
 - The package monitors one region (150 m around the last position) to start
