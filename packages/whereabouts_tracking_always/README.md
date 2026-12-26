@@ -205,8 +205,9 @@ is opened again, the background isolate may still be handling the positions
 from while the app had ended, alongside a new watch's handler calls.
 
 What the handler throws is reported to `FlutterError.onError` of its
-isolate. If the app sends those reports to a service, keep positions out of
-the exceptions: that of an HTTP request, for example, can contain its URL.
+isolate, which prints it to the device's log by default, also in release
+builds. Keep positions out of the exceptions: that of an HTTP request, for
+example, can contain its URL.
 
 While tracking goes on after the app has ended, the handler also gets
 `ServiceDisabled` and `ServiceEnabled` when location services are turned off

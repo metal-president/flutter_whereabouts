@@ -170,9 +170,10 @@ The handler:
   event is kept until the handler returns, throws, or runs out of time; if
   the app is ended before that, the event comes again. So handle an event
   twice without harm, for example by checking its `timestamp`;
-- reports what it throws to `FlutterError.onError` of its isolate. If the
-  app sends those reports to a service, keep positions out of the
-  exceptions: that of an HTTP request, for example, can contain its URL.
+- reports what it throws to `FlutterError.onError` of its isolate, which
+  prints it to the device's log by default, also in release builds. Keep
+  positions out of the exceptions: that of an HTTP request, for example,
+  can contain its URL.
 
 Call `setBackgroundHandler` every time the app starts. Events that came
 while no handler was set wait for the first listener of
