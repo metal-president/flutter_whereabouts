@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whereabouts/whereabouts.dart';
 import 'package:whereabouts_tracking/internal.dart';
@@ -82,6 +83,11 @@ Future<void> _slowHandler(LocationEvent event) async {
 
 Future<void> _handler(LocationEvent event) async => _calls.add(event);
 
+Future<void> _failingHandler(LocationEvent event) async {
+  _calls.add(event);
+  throw StateError('failed');
+}
+
 /// A position event of the bridge, [north] meters north of 35° N 139° E.
 String _position(
   int seq, {
@@ -137,6 +143,27 @@ void main() {
     _gate.complete();
     await pumpEventQueue(times: 5000);
     expect(bridge.acknowledged, hasLength(NativeTrackingAlways.maxPending + 2));
+  });
+
+  test('the report of a failing handler contains no position', () async {
+    final errors = <FlutterErrorDetails>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = errors.add;
+    addTearDown(() => FlutterError.onError = previous);
+
+    final platform = _Platform();
+    await platform.setBackgroundHandler(_failingHandler);
+    platform.bridge.onEvent!(
+      '{"seq":1,"lat":35.6812,"lng":139.7671,"acc":5,"time":1700000000000}',
+    );
+    await pumpEventQueue();
+    expect('${_calls.single}', contains('35.6812, 139.7671'));
+    final report = errors.single;
+    expect(report.exception, isA<StateError>());
+    expect('${report.context}', 'while handling a location event');
+    expect(report.toString(), isNot(contains('35.6812')));
+    expect(report.toString(), isNot(contains('139.7671')));
+    expect(platform.bridge.acknowledged, [1]);
   });
 
   test('positions dropped by the filter of their watch are acknowledged '

@@ -197,6 +197,32 @@ void main() {
     await platform.setBackgroundHandler(null);
   });
 
+  test('the report of a failing handler contains no position', () async {
+    final errors = <FlutterErrorDetails>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = errors.add;
+    addTearDown(() => FlutterError.onError = previous);
+
+    final events = <GeofenceEvent>[];
+    final sub = platform.events.listen(events.add);
+    await platform.setBackgroundHandler(_failingHandler);
+    for (final r in bridge.receivers.values.toList()) {
+      r(
+        '{"seq":9,"id":"a","transition":"enter","timestamp":0,'
+        '"location":{"latitude":35.6812,"longitude":139.7671,"timestamp":0}}',
+      );
+    }
+    await _settle();
+    await _settle();
+    expect('${events.single}', contains('35.6812, 139.7671'));
+    final report = errors.single;
+    expect('${report.context}', 'while handling a geofence event');
+    expect(report.toString(), isNot(contains('35.6812')));
+    expect(report.toString(), isNot(contains('139.7671')));
+    await platform.setBackgroundHandler(null);
+    await sub.cancel();
+  });
+
   test('an invalid event is acknowledged without handling', () async {
     final events = <GeofenceEvent>[];
     final sub = platform.events.listen(events.add);

@@ -232,7 +232,8 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
     try {
       await Future.sync(() => handler(event)).timeout(handlerTimeout);
     } catch (error, stack) {
-      _report(error, stack, 'while handling $event');
+      // Without the event: apps may send the report off the device.
+      _report(error, stack, 'while handling a location event');
     }
   }
 

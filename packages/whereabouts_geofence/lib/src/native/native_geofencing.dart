@@ -199,7 +199,8 @@ abstract base class NativeGeofencing extends GeofencingPlatform {
             exception: error,
             stack: stack,
             library: 'whereabouts_geofence',
-            context: ErrorDescription('while handling $event'),
+            // Without the event: apps may send the report off the device.
+            context: ErrorDescription('while handling a geofence event'),
           ),
         );
       }
