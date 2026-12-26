@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,7 @@ final class _Bridge implements GeofenceBridge {
   final results = <BridgeRequest, String>{};
   int dispatcher = 0;
   int handler = 0;
+  bool failAcknowledge = false;
 
   @override
   Future<String> request(BridgeRequest request, String? argument) {
@@ -36,7 +38,10 @@ final class _Bridge implements GeofenceBridge {
   }
 
   @override
-  void acknowledge(int seq) => log.add('ack $seq');
+  void acknowledge(int seq) {
+    if (failAcknowledge) throw StateError('no bridge');
+    log.add('ack $seq');
+  }
 
   @override
   void storeHandles(int dispatcher, int handler) {
@@ -221,6 +226,48 @@ void main() {
     expect(report.toString(), isNot(contains('139.7671')));
     await platform.setBackgroundHandler(null);
     await sub.cancel();
+  });
+
+  test('every event is handled when FlutterError.onError throws', () async {
+    final previous = FlutterError.onError;
+    addTearDown(() => FlutterError.onError = previous);
+    final uncaught = <Object>[];
+    final events = <String>[];
+    final sub = platform.events.listen((e) => events.add(e.id));
+    await platform.setBackgroundHandler(_failingHandler);
+    bridge.log.clear();
+    FlutterError.onError = (_) => throw UnsupportedError('not ready');
+    runZonedGuarded(() {
+      bridge.send(1, 'a');
+      bridge.send(2, 'b');
+      bridge.send(3, 'c');
+    }, (error, _) => uncaught.add(error));
+    await pumpEventQueue();
+    expect(events, ['a', 'b', 'c']);
+    expect(bridge.log, ['ack 1', 'ack 2', 'ack 3']);
+    // Not hidden either.
+    expect(uncaught, List.filled(3, isA<UnsupportedError>()));
+    await platform.setBackgroundHandler(null);
+    await sub.cancel();
+  });
+
+  test('an event is handled when acknowledging the one before fails', () async {
+    final errors = <FlutterErrorDetails>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = errors.add;
+    addTearDown(() => FlutterError.onError = previous);
+
+    await platform.setBackgroundHandler(_topLevelHandler);
+    bridge.failAcknowledge = true;
+    bridge.send(1, 'a');
+    await pumpEventQueue();
+    bridge.failAcknowledge = false;
+    bridge.send(2, 'b');
+    await pumpEventQueue();
+    expect(_handled, ['top a', 'top b']);
+    expect(bridge.log.last, 'ack 2');
+    expect(errors.single.exception, isA<StateError>());
+    await platform.setBackgroundHandler(null);
   });
 
   test('an invalid event is acknowledged without handling', () async {
