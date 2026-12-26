@@ -426,8 +426,9 @@ void main() {
   updated or force stopped, and when the data of Google Play services is
   cleared. The package registers them again after a restart, after an
   update and whenever the app starts. Geofences added again this way do not
-  use `initialTrigger`, and a transition while they were dropped is reported
-  only if your app adds the same geofence again.
+  use `initialTrigger`. A transition while they were dropped is reported only
+  if your app adds the same geofence again, and only if an earlier transition
+  came or the geofence has `initialTrigger`.
 - With location, or Google Location Accuracy, turned off, adding geofences
   throws `GeofenceUnavailableException` with `serviceDisabled`, and removing
   them still works. With rotation, geofences it chooses meanwhile are

@@ -647,14 +647,17 @@ public class AddAgainTest {
   }
 
   @Test
-  public void anExitHeldBackAfterAnExitIsFollowedByTheNextExit() throws Exception {
+  public void anEnterThatWasMissedComesWhenAddedAgain() throws Exception {
     add(spec("a"));
     exit("a");
     // The system missed the enter.
     uncertainExit("a");
     fix(at(0, 5));
     later();
+    log.clear();
     add(spec("a"));
+    assertEquals(List.of("a:enter,dwell"), log);
+    assertEquals(List.of("a:enter"), enter("a"));
     assertEquals(List.of("a:exit"), exit("a"));
   }
 
@@ -713,6 +716,60 @@ public class AddAgainTest {
   }
 
   @Test
+  public void anEnterDuringACheckAfterAnExitIsReported() throws Exception {
+    add(spec("a"));
+    enter("a");
+    assertEquals(List.of("a:exit"), exit("a"));
+    // It came inside while it was not registered; then an uncertain exit.
+    sleep(6 * 60 * 1000);
+    List<String> events = uncertainExit("a");
+    assertEquals(List.of("a:enter"), enter("a"));
+    fix(null);
+    assertEquals(List.of(), events);
+  }
+
+  @Test
+  public void afterAnExitACheckThatEndsInsideHoldsNothingBack() throws Exception {
+    add(spec("a"));
+    enter("a");
+    assertEquals(List.of("a:exit"), exit("a"));
+    // It came inside while it was not registered; then an uncertain exit.
+    sleep(6 * 60 * 1000);
+    List<String> events = uncertainExit("a");
+    fix(at(0, 5));
+    assertEquals(List.of(), events);
+    assertEquals(List.of("a:enter"), enter("a"));
+  }
+
+  @Test
+  public void anEnterThatWasMissedComesWhenAddedAgainDuringTheCheck() throws Exception {
+    add(spec("a"));
+    exit("a");
+    // The system missed the enter.
+    sleep(6 * 60 * 1000);
+    List<String> events = uncertainExit("a");
+    log.clear();
+    add(spec("a"));
+    assertEquals(List.of("a:enter,dwell"), log);
+    assertEquals(List.of("a:enter"), enter("a"));
+    fix(at(0, 5));
+    assertEquals(List.of(), events);
+  }
+
+  @Test
+  public void aDwellTimeThatStartedDuringTheExitCheckGoesOn() throws Exception {
+    GeofenceSpec spec = GeofenceSpec.parse(json("a").put("dwellMillis", 600_000));
+    add(spec);
+    enter("a");
+    uncertainExit("a");
+    enter("a");
+    log.clear();
+    sleep(9 * 60 * 1000);
+    add(spec);
+    assertEquals(List.of(), log);
+  }
+
+  @Test
   public void anExitHeldBackEndsWhenReplaced() throws Exception {
     add(spec("a"));
     uncertainExit("a");
@@ -755,6 +812,27 @@ public class AddAgainTest {
     refused.clear();
     add(spec("a"), spec("b"));
     assertEquals(List.of("a:enter,dwell", "b:exit"), log);
+  }
+
+  @Test
+  public void whatAFailedAddCouldNotPutBackIsRegisteredByTheNext() throws Exception {
+    add(spec("a"));
+    refused.add("b");
+    slow = true;
+    GeofenceSpec b = GeofenceSpec.parse(json("b").put("initialTrigger", false));
+    List<Integer> result = add(larger("a"), b);
+    // The larger one is registered, the other one is refused.
+    answer();
+    refused.add("a");
+    answer();
+    // Putting the first one back is refused too.
+    answer();
+    assertEquals(FAILED, result);
+    assertEquals(300, radius("a"), 0);
+    slow = false;
+    refused.clear();
+    assertEquals(OK, add(spec("a")));
+    assertEquals(200, radius("a"), 0);
   }
 
   private double radius(String id) {

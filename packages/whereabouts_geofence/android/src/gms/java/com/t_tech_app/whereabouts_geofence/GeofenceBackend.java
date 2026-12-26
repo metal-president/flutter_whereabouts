@@ -409,6 +409,8 @@ final class GeofenceBackend {
     for (String id : replaced) {
       renumber(generations, id, added.generationsBefore.get(id));
       renumber(contents, id, added.contentsBefore.get(id));
+      // The system keeps the new one if registering this one again fails.
+      asIsUntil.remove(id);
       // For another region, nothing is known then.
       String before = added.last.get(id);
       if (last.containsKey(id)) {
@@ -451,8 +453,9 @@ final class GeofenceBackend {
       boolean registered) {
     long now = SystemClock.elapsedRealtime();
     if (registered && now < asIsUntil.getOrDefault(spec.id, 0L)) return AS_IS;
-    // The check reports the exit, or registers the geofence again.
-    if (isChecking(spec.id)) return 0;
+    // The check reports the exit, or registers the geofence again. (Not after
+    // an exit: then an enter was missed, and is asked for below.)
+    if (isChecking(spec.id) && !"exit".equals(last)) return 0;
     int trigger = 0;
     // An exit held back is checked again: the device may have gone on.
     if (held || "enter".equals(last) || "dwell".equals(last)) {
@@ -1348,10 +1351,14 @@ final class GeofenceBackend {
       GeofenceSpec spec = stored.get(g.getRequestId());
       if (spec == null) continue;
       if (transition.equals("enter") && isChecking(spec.id)) {
-        // Back inside before the check was done: neither is reported.
+        // Back inside before the check was done: neither is reported, unless
+        // the app was told last that the device is outside.
         checking.remove(spec.id);
-        countsAsInside(last, spec.id);
-        continue;
+        if (!"exit".equals(last.get(spec.id))) {
+          dwellStarts(spec);
+          countsAsInside(last, spec.id);
+          continue;
+        }
       }
       boolean endsHeld = transition.equals("enter") && held.contains(spec.id);
       if (!endsHeld && receivedTwice(store, spec.id, transition, last.get(spec.id))) {
@@ -1362,9 +1369,8 @@ final class GeofenceBackend {
       }
       if (transition.equals("exit")) {
         asIsUntil.remove(spec.id);
-      } else if (transition.equals("enter") && spec.dwellMillis > 0) {
-        long until = SystemClock.elapsedRealtime() + dwellMillis(spec) + AS_IS_MILLIS;
-        asIsUntil.merge(spec.id, until, Math::max);
+      } else if (transition.equals("enter")) {
+        dwellStarts(spec);
       }
       if (!transition.equals("dwell") && held.remove(spec.id)) {
         heldChanged = true;
@@ -1460,6 +1466,7 @@ final class GeofenceBackend {
           GeofenceStore store = new GeofenceStore(context);
           Map<String, GeofenceSpec> stored = store.geofences();
           Set<String> held = store.heldExits();
+          Map<String, String> last = store.lastTransitions();
           for (GeofenceSpec spec : check) {
             if (!checking.remove(spec.id, running.get(spec.id))) continue;
             boolean outside =
@@ -1469,9 +1476,10 @@ final class GeofenceBackend {
             if (outside) {
               // Not reported when removed or replaced meanwhile.
               if (unchanged(spec, checked, stored)) confirmed.add(spec);
-            } else if (unchanged(spec, checked, stored)) {
-              // Otherwise removed or replaced meanwhile: nothing to hold
-              // back. (rearm drops it if it is no longer monitored then.)
+            } else if (unchanged(spec, checked, stored) && !"exit".equals(last.get(spec.id))) {
+              // Otherwise removed or replaced meanwhile, or the app was told
+              // last that the device is outside: nothing to hold back. (rearm
+              // drops it if it is no longer monitored then.)
               held.add(spec.id);
               rearm.add(spec);
             }
@@ -1480,7 +1488,6 @@ final class GeofenceBackend {
             store.putHeldExits(held);
             rearm(context, hold, rearm, checked);
           }
-          Map<String, String> last = store.lastTransitions();
           for (GeofenceSpec spec : confirmed) last.put(spec.id, transition);
           // The device counts as inside.
           for (GeofenceSpec spec : rearm) countsAsInside(last, spec.id);
@@ -1489,6 +1496,13 @@ final class GeofenceBackend {
           events.addAll(events(confirmed, transition, fix != null ? fix : trigger));
           callback.onEvents(events);
         });
+  }
+
+  /** Entered: the dwell time runs, which registering it again would restart. */
+  private static void dwellStarts(@NonNull GeofenceSpec spec) {
+    if (spec.dwellMillis <= 0) return;
+    long until = SystemClock.elapsedRealtime() + dwellMillis(spec) + AS_IS_MILLIS;
+    asIsUntil.merge(spec.id, until, Math::max);
   }
 
   /**

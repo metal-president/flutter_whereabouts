@@ -488,8 +488,9 @@ final class GeofenceStore {
   /// The geofences whose exit the check did not confirm: the device counts as
   /// inside, so the next enter is not reported.
   var heldExits: Set<String> = []
-  /// Regions that iOS lost, started again with the app and not by an add: the
-  /// next add of the same geofence asks for their state.
+  /// Regions started again whose state is not known yet: those that iOS lost,
+  /// started again with the app, and those asked for by an add of the same
+  /// geofence. The next add of the same geofence asks for their state.
   var startedAgain: Set<String> = []
   var dispatcher: Int64 = 0
   var handler: Int64 = 0
@@ -807,7 +808,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
         : isChosenNow
           || isSame
             && (pendingInitial.contains(id)
-              || !isHeld
+              || !isHeld && !isChecking(id)
                 && (spec.wantsInitialEnter
                   // It was outside: inside now is a real entry.
                   || spec.enter && spec.reported == "exit"
@@ -846,9 +847,10 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
           }
         }
       }
-      if quiet && !isFresh && !isRestored {
-        store.startedAgain.insert(id)
-        store.save()
+      let isAsked = isSame && (pendingInitial.contains(id) || pendingExit.contains(id))
+      if isAsked || quiet && !isFresh && !isRestored {
+        // Until the state is known, also when the app ends before.
+        if store.startedAgain.insert(id).inserted { store.save() }
       } else {
         forgetStartedAgain(id)
       }
@@ -890,6 +892,13 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   private func isChecking(_ id: String) -> Bool {
     guard let check = exitChecks[id] else { return false }
     return check.generation == store.geofences[id]?.generation
+  }
+
+  /// Whether geofence [id], which iOS says the device is outside of, was
+  /// entered last. iOS calls no exit for a region that it lost and that was
+  /// started again outside: it only tells the state.
+  private func leftUnnoticed(_ id: String) -> Bool {
+    store.geofences[id]?.reported == "enter" && !store.heldExits.contains(id) && !isChecking(id)
   }
 
   /// Whether iOS has the region of [spec].
@@ -1371,8 +1380,9 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
         let outside = usable.map { current.edge($0) > current.checkMargin } ?? current.reportIfUnknown
         if outside {
           self.record(spec.id, "exit", location: usable)
-        } else if self.monitored.contains(spec.id) {
-          // Otherwise no longer monitored: nothing to hold back.
+        } else if self.monitored.contains(spec.id), current.reported != "exit" {
+          // Otherwise no longer monitored, or the app was told last that the
+          // device is outside: nothing to hold back.
           self.store.heldExits.insert(spec.id)
           self.store.geofences[spec.id]?.reported = "enter"
           self.store.save()
@@ -1416,15 +1426,19 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   }
 
   func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
+    let wasLost = ourId(region).map { store.startedAgain.contains($0) } ?? false
     if let id = ourId(region) {
       pendingExit.remove(id)
       forgetStartedAgain(id)
     }
     if let id = ourId(region), isChecking(id) {
-      // Back inside before the exit check was done: neither is reported.
+      // Back inside before the exit check was done: neither is reported,
+      // unless the app was told last that the device is outside.
       exitChecks.removeValue(forKey: id)
-      setLast(region, "enter")
-      return
+      if store.geofences[id]?.reported != "exit" {
+        setLast(region, "enter")
+        return
+      }
     }
     guard let id = reports(region, enter: true) else {
       // Watched only to know that the device is inside.
@@ -1437,6 +1451,8 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
       store.save()
       return
     }
+    // Inside as before: iOS lost the region, and it was started again.
+    if wasLost, store.geofences[id]?.reported == "enter" { return }
     // Already reported from the state that came with the same transition.
     if let time = initialEnter.removeValue(forKey: id), Date().timeIntervalSince(time) < 60 {
       return
@@ -1524,11 +1540,11 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     guard let id = ourId(region), state != .unknown else { return }
     let wantsEnter = pendingInitial.remove(id) != nil
     let wantsExit = pendingExit.remove(id) != nil
-    if wantsExit { forgetStartedAgain(id) }
+    if wantsEnter || wantsExit { forgetStartedAgain(id) }
     if state == .inside, wantsEnter, store.geofences[id]?.enter == true {
       initialEnter[id] = Date()
       record(id, "enter")
-    } else if state == .outside, wantsExit {
+    } else if state == .outside, wantsExit || leftUnnoticed(id) {
       store.geofences[id]?.exitFromState = Date().timeIntervalSince1970
       left(region)
     }
