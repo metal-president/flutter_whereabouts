@@ -166,6 +166,26 @@ void main() {
     expect(platform.bridge.acknowledged, [1]);
   });
 
+  test('events go on when FlutterError.onError throws', () async {
+    final previous = FlutterError.onError;
+    addTearDown(() => FlutterError.onError = previous);
+    final uncaught = <Object>[];
+    final platform = _Platform();
+    await platform.setBackgroundHandler(_failingHandler);
+    FlutterError.onError = (_) => throw UnsupportedError('not ready');
+    runZonedGuarded(() {
+      for (var seq = 1; seq <= 3; seq++) {
+        platform.bridge.onEvent!('{"seq":$seq,"type":"serviceEnabled"}');
+      }
+      unawaited(platform.handle(const ServiceDisabled()));
+    }, (error, _) => uncaught.add(error));
+    await pumpEventQueue();
+    expect(_calls, hasLength(4));
+    expect(platform.bridge.acknowledged, [1, 2, 3]);
+    // Not hidden either.
+    expect(uncaught, List.filled(4, isA<UnsupportedError>()));
+  });
+
   test('positions dropped by the filter of their watch are acknowledged '
       'without the handler', () async {
     final platform = _Platform();

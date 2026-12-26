@@ -180,12 +180,17 @@ abstract base class NativeGeofencing extends GeofencingPlatform {
   void _onEvent(String json) {
     final receiver = _receiver;
     _queue = _queue.then((_) async {
-      // Stopped meanwhile: the bridge sends the event elsewhere.
-      if (_receiver != receiver || receiver == null) return;
-      final (:seq, :event) = decodeEvent(json);
-      if (event != null) await _handle(event);
-      if (seq != null && _receiver == receiver) bridge.acknowledge(seq);
-    }, onError: (Object _) {});
+      try {
+        // Stopped meanwhile: the bridge sends the event elsewhere.
+        if (_receiver != receiver || receiver == null) return;
+        final (:seq, :event) = decodeEvent(json);
+        if (event != null) await _handle(event);
+        if (seq != null && _receiver == receiver) bridge.acknowledge(seq);
+      } catch (error, stack) {
+        // One event failing does not stop the next ones.
+        _report(error, stack, 'while receiving a geofence event');
+      }
+    });
   }
 
   Future<void> _handle(GeofenceEvent event) async {
@@ -194,18 +199,28 @@ abstract base class NativeGeofencing extends GeofencingPlatform {
       try {
         await Future.sync(() => handler(event)).timeout(handlerTimeout);
       } catch (error, stack) {
-        FlutterError.reportError(
-          FlutterErrorDetails(
-            exception: error,
-            stack: stack,
-            library: 'whereabouts_geofence',
-            // Without the event: apps may send the report off the device.
-            context: ErrorDescription('while handling a geofence event'),
-          ),
-        );
+        // Without the event: apps may send the report off the device.
+        _report(error, stack, 'while handling a geofence event');
       }
     }
     _controller.add(event);
+  }
+
+  void _report(Object error, StackTrace stack, String context) {
+    try {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'whereabouts_geofence',
+          context: ErrorDescription(context),
+        ),
+      );
+    } catch (error, stack) {
+      // The app's FlutterError.onError threw. That must not keep the next
+      // events from the handler.
+      Zone.current.handleUncaughtError(error, stack);
+    }
   }
 
   GeofenceHandler? _storedHandler() {

@@ -238,14 +238,20 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
   }
 
   void _report(Object error, StackTrace stack, String context) {
-    FlutterError.reportError(
-      FlutterErrorDetails(
-        exception: error,
-        stack: stack,
-        library: 'whereabouts_tracking_always',
-        context: ErrorDescription(context),
-      ),
-    );
+    try {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'whereabouts_tracking_always',
+          context: ErrorDescription(context),
+        ),
+      );
+    } catch (error, stack) {
+      // The app's FlutterError.onError threw. That must not keep the next
+      // events from the handler.
+      Zone.current.handleUncaughtError(error, stack);
+    }
   }
 
   TrackingHandler? _storedHandler() {
