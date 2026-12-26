@@ -328,7 +328,9 @@ location services (or, on Android, Google Location Accuracy) turned off.
 
 `package:whereabouts_geofence/testing.dart` replaces the system with a
 fake. It keeps the added geofences in memory and sends the events you give
-it, to the handler and then to `Geofencing.events`:
+it, to the handler and then to `Geofencing.events`. What the handler throws
+is reported to `FlutterError.onError`, as on the devices, so check what it
+did after `emit` instead of with an `expect` in the handler:
 
 ```dart
 import 'package:flutter_test/flutter_test.dart';
