@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_test/flutter_test.dart' as test_ show test;
 import 'package:integration_test/integration_test.dart';
 import 'package:whereabouts/whereabouts.dart';
 import 'package:whereabouts_example/geofence_section.dart' show onGeofence;
@@ -26,6 +27,8 @@ const _expect = String.fromEnvironment('EXPECT', defaultValue: 'any');
 const _keep = bool.fromEnvironment('KEEP');
 const _manual = String.fromEnvironment('MANUAL');
 const _again = bool.fromEnvironment('AGAIN', defaultValue: true);
+// With MANUAL=again, runs only the tests with this in their name.
+const _only = String.fromEnvironment('ONLY');
 // How many geofences the rotation scenarios add: more than the system's
 // limit (iOS 20, Android 100), for example COUNT=105 on Android.
 const _count = int.fromEnvironment('COUNT', defaultValue: 25);
@@ -181,16 +184,19 @@ void main() {
       await Geofencing.removeAll();
     });
 
-    Geofence geofence(ExitCheck exitCheck, {Duration? dwell}) =>
-        Geofence.circle(
-          id: 'a',
-          latitude: 35,
-          longitude: 139,
-          radius: 200,
-          initialTrigger: true,
-          exitCheck: exitCheck,
-          dwell: dwell,
-        );
+    Geofence geofence(
+      ExitCheck exitCheck, {
+      Duration? dwell,
+      bool initialTrigger = true,
+    }) => Geofence.circle(
+      id: 'a',
+      latitude: 35,
+      longitude: 139,
+      radius: 200,
+      initialTrigger: initialTrigger,
+      exitCheck: exitCheck,
+      dwell: dwell,
+    );
     const minutes = Timeout(Duration(minutes: 3));
     const wide = ExitCheck(margin: 1000, timeout: Duration(seconds: 5));
 
@@ -208,6 +214,16 @@ void main() {
     }
 
     Iterable<String> transitions() => events.map((e) => e.transition.name);
+
+    void test(
+      String name,
+      Future<void> Function() body, {
+      Timeout? timeout,
+      bool skip = false,
+    }) {
+      if (!name.contains(_only)) return;
+      test_.test(name, body, timeout: timeout, skip: skip);
+    }
 
     test('inside: one enter', () async {
       final g = geofence(const ExitCheck());
@@ -270,6 +286,54 @@ void main() {
       expect(transitions(), ['enter', 'exit']);
     }, timeout: minutes);
 
+    // After more than a minute Android registers it again.
+    test('without initialTrigger: no enter', () async {
+      // Until the system knows that the device is inside: right after a move
+      // it may still take it for outside, and coming in is an enter then.
+      await Geofencing.add(geofence(ExitCheck.off));
+      for (var i = 0; i < 90 && events.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      expect(transitions(), ['enter']);
+      await Geofencing.removeAll();
+      events.clear();
+      final g = geofence(ExitCheck.off, initialTrigger: false);
+      await Geofencing.add(g);
+      await again(g, 5, const Duration(milliseconds: 300));
+      await Future<void>.delayed(const Duration(seconds: 62));
+      await again(g, 5, const Duration(seconds: 2));
+      expect(transitions(), isEmpty);
+      move(35.03);
+      await Future<void>.delayed(const Duration(seconds: 15));
+      expect(transitions(), ['exit']);
+      move(35);
+      await Future<void>.delayed(const Duration(seconds: 20));
+      expect(transitions(), ['exit', 'enter']);
+    }, timeout: minutes);
+
+    // 11 m past the border, where the system reports no exit by itself yet.
+    // After an exit that an add asked for there, the next transitions come.
+    test('early exit: the next transitions come', () async {
+      final g = geofence(ExitCheck.off);
+      await Geofencing.add(g);
+      await Future<void>.delayed(const Duration(seconds: 62));
+      move(35.0019);
+      await Future<void>.delayed(const Duration(seconds: 10));
+      await again(g, 1, const Duration(seconds: 15));
+      final early = events.length > 1;
+      // ignore: avoid_print
+      print('again: early exit: $early');
+      move(35);
+      await Future<void>.delayed(const Duration(seconds: 15));
+      move(35.03);
+      await Future<void>.delayed(const Duration(seconds: 20));
+      expect(transitions(), [
+        'enter',
+        'exit',
+        if (early) ...['enter', 'exit'],
+      ]);
+    }, timeout: minutes);
+
     // "location: off" and "location: on" ask for the location setting.
     test(
       'location off and on: the exit comes',
@@ -319,6 +383,46 @@ void main() {
       // ignore: avoid_print
       print('again: end');
     });
+    return;
+  }
+  if (_manual == 'dwell') {
+    // Android: a dwell time during which the process ends. Start the app at
+    // 35.0, 139.0, end its process after "ready", and start it again: it adds
+    // the geofence again, and the dwell must come once.
+    test('dwell across a start', () async {
+      final events = <String>[];
+      final sub = Geofencing.events.listen((e) {
+        events.add(e.transition.name);
+        // ignore: avoid_print
+        print('event: $e');
+      });
+      final g = Geofence.circle(
+        id: 'd',
+        latitude: 35,
+        longitude: 139,
+        radius: 200,
+        initialTrigger: true,
+        dwell: const Duration(seconds: 20),
+      );
+      final first = (await Geofencing.registered()).isEmpty;
+      await Future<void>.delayed(const Duration(seconds: 5));
+      await Geofencing.add(g);
+      if (first) {
+        while (events.isEmpty) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+        // ignore: avoid_print
+        print('ready');
+      }
+      await Future<void>.delayed(const Duration(seconds: 85));
+      await Geofencing.add(g);
+      await Future<void>.delayed(const Duration(seconds: 25));
+      // ignore: avoid_print
+      print('events: $events');
+      expect(events, first ? ['enter', 'dwell'] : ['dwell']);
+      await sub.cancel();
+      await Geofencing.removeAll();
+    }, timeout: const Timeout(Duration(minutes: 3)));
     return;
   }
   if (_manual == 'confirm') {

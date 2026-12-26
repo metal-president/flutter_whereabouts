@@ -22,8 +22,8 @@ enum GeofenceRotation {
   nearest,
 
   /// The system monitors the geofences added last; older ones stay
-  /// registered but are not monitored until newer ones are removed. The
-  /// device's position is not used.
+  /// registered but are not monitored until newer ones are removed, and
+  /// transitions meanwhile are not reported. The device's position is not used.
   newest,
 
   /// No rotation: adding more geofences than the system allows throws a
@@ -357,8 +357,11 @@ final class GeofenceEvent {
   /// What happened.
   final GeofenceTransition transition;
 
-  /// When the app received the event from the system. An event is kept
-  /// until the app handles it, so it can be delivered later than this.
+  /// When the app learned of the transition, not when the device crossed the
+  /// border: the system reports it later, and one that happened while the
+  /// system did not have the geofence is found out only when the geofence is
+  /// added again. An event is kept until the app handles it, so it can be
+  /// delivered later than this.
   final DateTime timestamp;
 
   /// The position that triggered the event (Android), or the last position

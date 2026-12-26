@@ -224,25 +224,27 @@ public class AddAgainTest {
 
   /** The system reports a transition; the list gets the events passed on. */
   private List<String> transition(int transition, Location location, String... ids) {
-    ArrayList<byte[]> geofences = new ArrayList<>();
-    for (String id : ids) {
-      geofences.add(SafeParcelableSerializer.serializeToBytes((SafeParcelable) system.get(id)));
-    }
-    Intent intent =
-        new Intent()
-            .putExtra("com.google.android.location.intent.extra.transition", transition)
-            .putExtra("com.google.android.location.intent.extra.geofence_list", geofences)
-            .putExtra("com.google.android.location.intent.extra.triggering_location", location);
     List<String> events = new ArrayList<>();
     GeofenceBackend.handle(
         context,
-        intent,
+        intent(transition, location, ids),
         Delivery.hold(() -> {}),
         list -> {
           for (JSONObject e : list) events.add(e.optString("id") + ":" + e.optString("transition"));
         });
     idle();
     return events;
+  }
+
+  private Intent intent(int transition, Location location, String... ids) {
+    ArrayList<byte[]> geofences = new ArrayList<>();
+    for (String id : ids) {
+      geofences.add(SafeParcelableSerializer.serializeToBytes((SafeParcelable) system.get(id)));
+    }
+    return new Intent()
+        .putExtra("com.google.android.location.intent.extra.transition", transition)
+        .putExtra("com.google.android.location.intent.extra.geofence_list", geofences)
+        .putExtra("com.google.android.location.intent.extra.triggering_location", location);
   }
 
   private List<String> enter(String id) {
@@ -475,7 +477,53 @@ public class AddAgainTest {
     add(spec);
     later();
     add(spec);
-    assertEquals(List.of("a", "a"), log);
+    // As after the first start of a version that stores the last transitions:
+    // none is known.
+    store.markStale();
+    later();
+    add(spec);
+    assertEquals(List.of("a", "a", "-all", "a"), log);
+  }
+
+  @Test
+  public void aTransitionTheAppDoesNotWantStartsNoBackgroundIsolate() throws Exception {
+    DeliveryTest.FakeBackground background = new DeliveryTest.FakeBackground();
+    Delivery.reset();
+    Delivery.background = background;
+    store.putHandles(1, 2);
+    try {
+      add(GeofenceSpec.parse(json("a").put("enter", false)));
+      receive(Geofence.GEOFENCE_TRANSITION_ENTER, at(0, 5), "a");
+      assertEquals(0, background.starts);
+      assertEquals(List.of(), store.events());
+      assertEquals(Map.of("a", "enter"), store.lastTransitions());
+      receive(Geofence.GEOFENCE_TRANSITION_EXIT, at(1000, 5), "a");
+      assertEquals(1, background.starts);
+      assertEquals(1, store.events().size());
+    } finally {
+      Delivery.reset();
+    }
+  }
+
+  /** The system sends the broadcast of a transition. */
+  private void receive(int transition, Location location, String id) {
+    context.sendBroadcast(
+        intent(transition, location, id).setClass(context, GeofenceReceiver.class));
+    idle();
+  }
+
+  @Test
+  public void afterAnEarlyExitTheNextTransitionsCome() throws Exception {
+    GeofenceSpec spec = GeofenceSpec.parse(json("a").put("exitCheck", JSONObject.NULL));
+    add(spec);
+    enter("a");
+    later();
+    add(spec);
+    assertEquals(List.of("a:enter,dwell", "a:exit"), log);
+    // Just past the border, asked for by the add.
+    assertEquals(List.of("a:exit"), transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(205, 20), "a"));
+    assertEquals(List.of("a:enter"), enter("a"));
+    assertEquals(List.of("a:exit"), exit("a"));
   }
 
   @Test
