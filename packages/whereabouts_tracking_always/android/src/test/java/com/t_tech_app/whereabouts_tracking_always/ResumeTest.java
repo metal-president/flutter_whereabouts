@@ -18,6 +18,7 @@ import android.os.Looper;
 import androidx.annotation.NonNull;
 import java.util.ArrayList;
 import java.util.List;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
@@ -31,6 +32,10 @@ import org.robolectric.shadows.ShadowLog;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 public class ResumeTest {
+  /** A position as kept on the device. */
+  private static final String POSITION =
+      "{\"lat\":35.6812,\"lng\":139.7671,\"acc\":5,\"time\":1700000000000}";
+
   private Application app;
 
   static final class Codes implements WhereaboutsTrackingAlwaysBridge.Listener {
@@ -423,26 +428,196 @@ public class ResumeTest {
     assertFalse("removed once handled", file.exists());
   }
 
+  private java.io.File pendingFile() {
+    return new java.io.File(
+        app.getNoBackupFilesDir(), "whereabouts_tracking_always_pending.json");
+  }
+
+  private java.io.File tempFile() {
+    return new java.io.File(pendingFile().getPath() + ".tmp");
+  }
+
+  private static void write(java.io.File file, String text) throws Exception {
+    java.nio.file.Files.write(file.toPath(), text.getBytes());
+  }
+
+  /** The latitudes in the file of the waiting positions. */
+  private List<Double> savedLatitudes() throws Exception {
+    JSONArray saved =
+        new JSONArray(new String(java.nio.file.Files.readAllBytes(pendingFile().toPath())));
+    List<Double> latitudes = new ArrayList<>();
+    for (int i = 0; i < saved.length(); i++) {
+      latitudes.add(saved.getJSONObject(i).getDouble("lat"));
+    }
+    return latitudes;
+  }
+
+  private static List<Double> latitudes(Events receiver) throws Exception {
+    List<Double> latitudes = new ArrayList<>();
+    for (String json : receiver.events) latitudes.add(new JSONObject(json).getDouble("lat"));
+    return latitudes;
+  }
+
   @Test
-  public void anUnreadableFileIsLeftAlone() throws Exception {
-    java.io.File file =
-        new java.io.File(app.getNoBackupFilesDir(), "whereabouts_tracking_always_pending.json");
-    java.nio.file.Files.write(file.toPath(), "not json".getBytes());
+  public void anUnreadableFileIsLeftAloneAndReadLater() throws Exception {
+    // A folder in its place cannot be read as a file.
+    java.io.File file = pendingFile();
+    assertTrue(file.mkdir());
     Delivery.loadPending(app, true);
     Delivery.enqueue(app, location(35.1));
     Delivery.saveNow();
-    assertEquals("not json", new String(java.nio.file.Files.readAllBytes(file.toPath())));
+    assertTrue(file.isDirectory());
+    assertEquals(1, Delivery.queued());
+
+    assertTrue(file.delete());
+    write(file, "[" + POSITION + "]");
+    Delivery.saveNow();
+    assertEquals(2, Delivery.queued());
+    assertEquals(List.of(35.6812, 35.1), savedLatitudes());
+
+    // The older one first, also for a receiver.
+    Events receiver = new Events();
+    Delivery.addReceiver(1, 7, false, receiver);
+    assertEquals(List.of(35.6812, 35.1), latitudes(receiver));
+  }
+
+  @Test
+  public void positionsReadLaterGoToTheReceiver() throws Exception {
+    java.io.File file = pendingFile();
+    assertTrue(file.mkdir());
+    Delivery.loadPending(app, true);
+    Events receiver = new Events();
+    Delivery.addReceiver(1, 7, false, receiver);
+    Delivery.enqueue(app, location(35.1));
+    Delivery.saveNow();
+    assertEquals(List.of(35.1), latitudes(receiver));
+
+    assertTrue(file.delete());
+    write(file, "[" + POSITION + "]");
+    Delivery.saveNow();
+    assertEquals(List.of(35.1, 35.6812), latitudes(receiver));
+
+    // Each one once.
+    Delivery.enqueue(app, location(35.2));
+    assertEquals(List.of(35.1, 35.6812, 35.2), latitudes(receiver));
+  }
+
+  @Test
+  public void theOldestAreDroppedWhenPositionsAreReadLater() throws Exception {
+    java.io.File file = pendingFile();
+    assertTrue(file.mkdir());
+    Delivery.loadPending(app, true);
+    Delivery.enqueue(app, location(35.1));
+    Delivery.enqueue(app, location(35.2));
+
+    assertTrue(file.delete());
+    JSONArray saved = new JSONArray();
+    for (int i = 0; i < Delivery.LIMIT; i++) {
+      saved.put(new JSONObject(POSITION).put("lat", 10 + i));
+    }
+    write(file, saved.toString());
+    Delivery.saveNow();
+    List<Double> latitudes = savedLatitudes();
+    assertEquals(Delivery.LIMIT, latitudes.size());
+    assertEquals(12, latitudes.get(0), 0);
+    assertEquals(List.of(35.1, 35.2), latitudes.subList(Delivery.LIMIT - 2, Delivery.LIMIT));
+  }
+
+  @Test
+  public void aBrokenFileIsRemovedAndSavingGoesOn() throws Exception {
+    // Cut off, empty, not a list, and a list with something else than a
+    // position.
+    for (String text :
+        List.of("[" + POSITION + ",{\"lat\":35.6812", "", POSITION, "[" + POSITION + ",1]")) {
+      write(pendingFile(), text);
+      Delivery.reset();
+      Delivery.loadPending(app, true);
+      assertEquals(text, 0, Delivery.queued());
+      Delivery.awaitWriter();
+      assertFalse(text, pendingFile().exists());
+
+      Delivery.enqueue(app, location(35.1));
+      Delivery.saveNow();
+      Delivery.saveNow();
+      assertEquals(text, 1, Delivery.queued());
+      assertEquals(text, List.of(35.1), savedLatitudes());
+    }
+  }
+
+  @Test
+  public void onlyPositionsFromTheDeviceStayThereWithoutPersist() throws Exception {
+    write(pendingFile(), "[" + POSITION + "]");
+    Delivery.loadPending(app, false);
+    Events receiver = new Events();
+    Delivery.addReceiver(1, 7, false, receiver);
+    Delivery.enqueue(app, location(35.1));
+    Delivery.saveNow();
+    assertEquals(2, Delivery.queued());
+    assertEquals(List.of(35.6812), savedLatitudes());
+
+    Delivery.acknowledge(new JSONObject(receiver.events.get(0)).getLong("seq"));
+    Delivery.saveNow();
+    assertEquals(1, Delivery.queued());
+    assertFalse(pendingFile().exists());
+  }
+
+  @Test
+  public void positionsKeptOnTheDeviceStayThereWhenPersistEnds() throws Exception {
+    write(pendingFile(), "[" + POSITION + "]");
+    Delivery.loadPending(app, true);
+    Events receiver = new Events();
+    Delivery.addReceiver(1, 7, false, receiver);
+    Delivery.enqueue(app, location(35.1));
+    Delivery.saveNow();
+    assertEquals(List.of(35.6812, 35.1), savedLatitudes());
+
+    // Tracking set up again without it: only new positions are not kept.
+    Delivery.loadPending(app, false);
+    Delivery.enqueue(app, location(35.2));
+    Delivery.acknowledge(new JSONObject(receiver.events.get(0)).getLong("seq"));
+    Delivery.saveNow();
+    assertEquals(2, Delivery.queued());
+    assertEquals(List.of(35.1), savedLatitudes());
+  }
+
+  @Test
+  public void aTemporaryFileLeftBehindIsRemovedAtTheStart() throws Exception {
+    // Left by a process that ended while it wrote.
+    write(tempFile(), "[" + POSITION);
+    Delivery.loadPending(app, true);
+    Delivery.awaitWriter();
+    assertFalse(tempFile().exists());
+  }
+
+  @Test
+  public void aFailedWriteLeavesNoTemporaryFile() throws Exception {
+    Delivery.loadPending(app, true);
+    // It cannot take the place of a folder that is not empty.
+    assertTrue(new java.io.File(pendingFile(), "a").mkdirs());
+    Delivery.enqueue(app, location(35.1));
+    Delivery.saveNow();
+    assertTrue(pendingFile().isDirectory());
+    assertFalse(tempFile().exists());
+  }
+
+  @Test
+  public void stopRemovesTheFiles() throws Exception {
+    Delivery.loadPending(app, true);
+    Delivery.awaitWriter();
+    write(pendingFile(), "[" + POSITION + "]");
+    write(tempFile(), "[" + POSITION);
+    Delivery.clear(app);
+    Delivery.awaitWriter();
+    assertFalse(pendingFile().exists());
+    assertFalse(tempFile().exists());
   }
 
   @Test
   public void aBrokenFileLogsNoPositions() throws Exception {
-    String position = "{\"lat\":35.6812,\"lng\":139.7671,\"acc\":5,\"time\":1700000000000}";
-    java.io.File file =
-        new java.io.File(app.getNoBackupFilesDir(), "whereabouts_tracking_always_pending.json");
     // Cut off, not a list, and a list with something else than a position.
     for (String text :
-        List.of("[" + position + ",{\"lat\":35.6812", position, "[[" + position + "]]")) {
-      java.nio.file.Files.write(file.toPath(), text.getBytes());
+        List.of("[" + POSITION + ",{\"lat\":35.6812", POSITION, "[[" + POSITION + "]]")) {
+      write(pendingFile(), text);
       Delivery.reset();
       ShadowLog.clear();
       Delivery.loadPending(app, true);
@@ -450,7 +625,9 @@ public class ResumeTest {
       assertEquals(text, 1, logs.size());
       assertNull(text, logs.get(0).throwable);
       assertEquals(
-          "Could not read the positions kept on the device: JSONException.", logs.get(0).msg);
+          "Removed the positions kept on the device, which were broken: JSONException.",
+          logs.get(0).msg);
+      Delivery.awaitWriter();
     }
   }
 

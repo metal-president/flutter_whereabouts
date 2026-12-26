@@ -56,10 +56,17 @@ final class Delivery {
     /** The position without its seq, as kept in the file. */
     final JSONObject fields;
 
-    Event(long seq, String json, JSONObject fields) {
+    /**
+     * Whether it was read from the device, or came while {@link #persist} was
+     * set: it stays on the device until handled, whatever persist says now.
+     */
+    final boolean kept;
+
+    Event(long seq, String json, JSONObject fields, boolean kept) {
       this.seq = seq;
       this.json = json;
       this.fields = fields;
+      this.kept = kept;
     }
   }
 
@@ -82,18 +89,11 @@ final class Delivery {
   private static final List<Receiver> receivers = new ArrayList<>();
   private static long nextSeq = 1;
   @Nullable private static Long current;
-  private static long sentUpTo;
   private static boolean engineStarted;
   private static boolean tracking;
 
   /** Whether the app asked to keep the waiting positions on the device. */
   private static boolean persist;
-
-  /**
-   * Whether positions read from the device wait: they stay there until handled,
-   * whatever {@link #persist} says now.
-   */
-  private static boolean fromFile;
 
   private static boolean loaded;
   private static boolean saveScheduled;
@@ -151,60 +151,89 @@ final class Delivery {
   private static void enqueue(Context c, JSONObject fields) {
     context = c.getApplicationContext();
     tracking = true;
-    append(fields);
+    Event event = event(fields, persist);
+    if (event != null) queue.add(event);
+    trim();
     scheduleSave();
     flush();
   }
 
-  private static void append(JSONObject fields) {
+  @Nullable
+  private static Event event(JSONObject fields, boolean kept) {
     long seq = nextSeq++;
     try {
       JSONObject event = new JSONObject(fields.toString()).put("seq", seq);
-      queue.add(new Event(seq, event.toString(), fields));
+      return new Event(seq, event.toString(), fields, kept);
     } catch (JSONException e) {
-      return;
+      return null;
     }
+  }
+
+  private static void trim() {
     // The oldest go; one sent and not acknowledged yet is not waited for.
     while (queue.size() > LIMIT) inFlight.remove(queue.removeFirst().seq);
   }
 
   /**
    * Queues the positions kept on the device, once per process, and keeps the
-   * waiting ones there from now on if {@code keep}. They go to a receiver once
-   * one is there or the tracking sends the next position; a launch does not
-   * start the background isolate by itself, so that the app isolate can take
-   * them.
+   * waiting ones there from now on if {@code keep}. They go to a receiver if one
+   * is there, else once one is or the tracking sends the next position; a
+   * launch does not start the background isolate by itself, so that the app
+   * isolate can take them. A file that cannot be read is left alone and read
+   * again later; one whose content is broken never can be, and is removed.
    */
   static void loadPending(@NonNull Context c, boolean keep) {
     context = c.getApplicationContext();
     persist = keep;
     if (loaded) return;
     File file = file(c);
+    // Left by a process that ended while it wrote.
+    WRITER.execute(() -> temp(file).delete());
     if (!file.exists()) {
       loaded = true;
       return;
     }
+    // Only the type of an exception is logged: the message of a JSONException
+    // contains the text it could not parse, with the positions.
+    String text;
     try {
-      JSONArray saved = new JSONArray(read(file));
-      for (int i = 0; i < saved.length(); i++) append(saved.getJSONObject(i));
-      fromFile = saved.length() > 0;
-      loaded = true;
-    } catch (IOException | JSONException e) {
-      // Left as it is, and read again later. Only the type is logged: the
-      // message of a JSONException contains the text it could not parse, with
-      // the positions.
+      text = read(file);
+    } catch (IOException e) {
       Log.w(
           TAG,
           "Could not read the positions kept on the device: " + e.getClass().getSimpleName() + ".");
+      return;
     }
+    loaded = true;
+    // All or none, so that no position is queued from a broken file.
+    List<JSONObject> saved = new ArrayList<>();
+    try {
+      JSONArray array = new JSONArray(text);
+      for (int i = 0; i < array.length(); i++) saved.add(array.getJSONObject(i));
+    } catch (JSONException e) {
+      Log.w(
+          TAG,
+          "Removed the positions kept on the device, which were broken: "
+              + e.getClass().getSimpleName()
+              + ".");
+      WRITER.execute(() -> delete(file));
+      return;
+    }
+    // Before those that came until the file could be read, which are newer.
+    for (int i = saved.size() - 1; i >= 0; i--) {
+      Event event = event(saved.get(i), true);
+      if (event != null) queue.addFirst(event);
+    }
+    trim();
+    if (!receivers.isEmpty()) flush();
   }
 
   /** Forgets the waiting positions, also those on the device. */
   static void clear(@NonNull Context c) {
     queue.clear();
-    fromFile = false;
     loaded = true;
-    WRITER.execute(() -> file(c).delete());
+    File file = file(c);
+    WRITER.execute(() -> delete(file));
     stopIfDone();
   }
 
@@ -219,6 +248,16 @@ final class Delivery {
 
   private static File file(Context c) {
     return new File(c.getNoBackupFilesDir(), FILE);
+  }
+
+  /** The file that {@link #write} writes before it takes the place of {@code file}. */
+  private static File temp(File file) {
+    return new File(file.getPath() + ".tmp");
+  }
+
+  private static void delete(File file) {
+    file.delete();
+    temp(file).delete();
   }
 
   /** Saves the waiting positions within a second, at most once a second. */
@@ -239,28 +278,33 @@ final class Delivery {
     // Never written over before it was read: it may hold positions still.
     if (!loaded) loadPending(c, persist);
     if (!loaded) return;
-    if (queue.isEmpty()) fromFile = false;
     File file = file(c);
-    if (!(persist || fromFile) || queue.isEmpty()) {
+    JSONArray saved = new JSONArray();
+    for (Event event : queue) {
+      if (persist || event.kept) saved.put(event.fields);
+    }
+    if (saved.length() == 0) {
       // Nothing to keep, or not asked to: no file.
-      WRITER.execute(file::delete);
+      WRITER.execute(() -> delete(file));
       return;
     }
-    JSONArray saved = new JSONArray();
-    for (Event event : queue) saved.put(event.fields);
     String text = saved.toString();
     WRITER.execute(() -> write(file, text));
   }
 
   private static void write(File file, String text) {
-    File temp = new File(file.getPath() + ".tmp");
+    File temp = temp(file);
     try (FileOutputStream out = new FileOutputStream(temp)) {
       out.write(text.getBytes(StandardCharsets.UTF_8));
     } catch (IOException e) {
       Log.w(TAG, "Could not keep the positions on the device.", e);
+      temp.delete();
       return;
     }
-    if (!temp.renameTo(file)) Log.w(TAG, "Could not keep the positions on the device.");
+    if (!temp.renameTo(file)) {
+      Log.w(TAG, "Could not keep the positions on the device.");
+      temp.delete();
+    }
   }
 
   static void addReceiver(
@@ -341,13 +385,11 @@ final class Delivery {
     }
     if (current == null || current != target.id) {
       current = target.id;
-      sentUpTo = 0;
       inFlight.clear();
     }
     for (Event event : new ArrayList<>(queue)) {
-      if (event.seq <= sentUpTo) continue;
-      sentUpTo = event.seq;
-      inFlight.add(event.seq);
+      // Sent already.
+      if (!inFlight.add(event.seq)) continue;
       target.listener.onEvent(event.json);
     }
   }
@@ -378,11 +420,9 @@ final class Delivery {
     receivers.clear();
     nextSeq = 1;
     current = null;
-    sentUpTo = 0;
     engineStarted = false;
     tracking = false;
     persist = false;
-    fromFile = false;
     loaded = false;
     saveScheduled = false;
     inFlight.clear();
@@ -392,6 +432,11 @@ final class Delivery {
   /** Writes the waiting positions now and waits for it, for tests. */
   static void saveNow() throws Exception {
     save();
+    awaitWriter();
+  }
+
+  /** Waits for the writes and deletions so far, without a new one, for tests. */
+  static void awaitWriter() throws Exception {
     WRITER.submit(() -> {}).get();
   }
 
