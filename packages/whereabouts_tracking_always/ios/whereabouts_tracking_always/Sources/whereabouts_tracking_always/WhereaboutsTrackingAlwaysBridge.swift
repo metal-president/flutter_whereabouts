@@ -47,7 +47,8 @@ struct SessionPort {
 }
 
 /// Where events of the tracking after the app has ended go: a Dart port.
-/// Each message is the UTF-8 bytes of a JSON object.
+/// Each message is the UTF-8 bytes of a JSON object: an event, or one of the
+/// type `stopped` after `stopAll`.
 struct EventPort {
   let port: Int64
   let post: DartPost
@@ -225,6 +226,19 @@ public final class WhereaboutsTrackingAlwaysBridge: NSObject {
   /// Marks the event [seq] as handled.
   @objc public static func acknowledge(_ seq: Int64) {
     BackgroundThread.shared.run { Delivery.shared.acknowledge(seq) }
+  }
+
+  /// Records that the handler has failed [attempts] times for the event
+  /// [seq], which it gets again.
+  @objc public static func failed(_ seq: Int64, attempts: Int) {
+    BackgroundThread.shared.run { Delivery.shared.failed(seq, attempts: attempts) }
+  }
+
+  /// Ends the background isolate, [receiver], which did not find the stored
+  /// handler [handler]; its unacknowledged events wait. When this returns,
+  /// nothing more is posted to it.
+  @objc public static func handlerMissing(_ receiver: Int, handler: Int64) {
+    BackgroundThread.shared.sync { Delivery.shared.handlerMissing(receiver, handler: handler) }
   }
 
   /// Starts and stops the headless engine for the handler; set by the plugin.

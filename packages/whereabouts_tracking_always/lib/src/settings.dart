@@ -22,7 +22,9 @@ enum HandlerScope {
 /// handler has handled them, in [AlwaysSettings.pending].
 enum PendingBuffer {
   /// In memory only: nothing is written to the device. Positions not yet
-  /// handled are lost if the system ends the app again. The default.
+  /// handled are lost if the system ends the app again, and those for which
+  /// the handler fails (it throws, or runs for more than 25 seconds) are not
+  /// handled again. The default.
   memory,
 
   /// Also on the device, until handled, so that they reach the handler after
@@ -30,6 +32,18 @@ enum PendingBuffer {
   /// on iOS in `Library/Application Support/whereabouts_tracking_always/`,
   /// readable after the first unlock; on Android in the app's no-backup
   /// files. `TrackingAlways.stop` removes it.
+  ///
+  /// The handler gets a position for which it fails again, 1 second later
+  /// and once more 5 seconds after that. After three failures, counted also
+  /// across starts of the app, the position is dropped: while the handler
+  /// goes on failing, the positions are lost one by one. The ones behind it
+  /// wait, also those of a watch that runs in the app, which are not kept on
+  /// the device: they are lost if the app ends meanwhile.
+  ///
+  /// The handler can get a position more than once: when the app ends before
+  /// it is done, or when it needs more than 25 seconds, also if it succeeds
+  /// in the end. Store a position only if none with its `timestamp` is stored
+  /// yet.
   storage,
 }
 

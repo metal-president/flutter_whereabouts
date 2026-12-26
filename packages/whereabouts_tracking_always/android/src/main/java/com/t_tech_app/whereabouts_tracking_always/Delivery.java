@@ -51,9 +51,14 @@ final class Delivery {
 
   private static final class Event {
     final long seq;
-    final String json;
 
-    /** The position without its seq, as kept in the file. */
+    /** What a receiver gets: {@link #fields} with the seq. */
+    String json;
+
+    /**
+     * The position without its seq, as kept in the file, with "attempts" once
+     * the handler has failed for it.
+     */
     final JSONObject fields;
 
     /**
@@ -62,11 +67,27 @@ final class Delivery {
      */
     final boolean kept;
 
-    Event(long seq, String json, JSONObject fields, boolean kept) {
+    Event(long seq, JSONObject fields, boolean kept) throws JSONException {
       this.seq = seq;
-      this.json = json;
       this.fields = fields;
       this.kept = kept;
+      json = json();
+    }
+
+    void setAttempts(int attempts) throws JSONException {
+      fields.put("attempts", attempts);
+      json = json();
+    }
+
+    /** With "attempts" if it is kept: Dart tries those again. */
+    private String json() throws JSONException {
+      JSONObject event = new JSONObject(fields.toString()).put("seq", seq);
+      if (kept) {
+        event.put("attempts", fields.optInt("attempts"));
+      } else {
+        event.remove("attempts");
+      }
+      return event.toString();
     }
   }
 
@@ -105,6 +126,12 @@ final class Delivery {
   private static final Set<Long> inFlight = new HashSet<>();
 
   @Nullable private static Context context;
+
+  /**
+   * The stored handler that the background isolate did not find: the isolate
+   * is not started for it again in this process.
+   */
+  private static long missingHandler;
 
   /** Writes the file away from the main thread. */
   private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -162,8 +189,7 @@ final class Delivery {
   private static Event event(JSONObject fields, boolean kept) {
     long seq = nextSeq++;
     try {
-      JSONObject event = new JSONObject(fields.toString()).put("seq", seq);
-      return new Event(seq, event.toString(), fields, kept);
+      return new Event(seq, fields, kept);
     } catch (JSONException e) {
       return null;
     }
@@ -230,6 +256,15 @@ final class Delivery {
 
   /** Forgets the waiting positions, also those on the device. */
   static void clear(@NonNull Context c) {
+    // The receiver does not try the events it has again; it acknowledges them
+    // still.
+    if (!inFlight.isEmpty()) {
+      for (Receiver r : receivers) {
+        if (current != null && r.id == current) {
+          r.listener.onEvent("{\"type\":\"stopped\",\"seq\":" + (nextSeq - 1) + "}");
+        }
+      }
+    }
     queue.clear();
     loaded = true;
     File file = file(c);
@@ -353,6 +388,38 @@ final class Delivery {
     stopIfDone();
   }
 
+  /**
+   * The handler has failed {@code attempts} times for the event {@code seq};
+   * the receiver tries it again and acknowledges it later.
+   */
+  static void failed(long seq, int attempts) {
+    for (Event event : queue) {
+      if (event.seq != seq) continue;
+      try {
+        event.setAttempts(attempts);
+      } catch (JSONException e) {
+        throw new IllegalStateException(e);
+      }
+      scheduleSave();
+      return;
+    }
+  }
+
+  /**
+   * The background isolate, {@code id}, did not find the stored handler
+   * {@code handler}: it ends, and the waiting events stay for an app isolate,
+   * or for a background isolate once another handler is stored.
+   */
+  static void handlerMissing(long id, long handler) {
+    if (receivers.stream().noneMatch(r -> r.id == id && r.headless)) return;
+    missingHandler = handler;
+    receivers.removeIf(r -> r.id == id);
+    if (current != null && current == id) receiverGone();
+    engineStarted = false;
+    background.stop();
+    flush();
+  }
+
   /** The tracking stopped: the background isolate ends once it is done. */
   static void trackingEnded() {
     tracking = false;
@@ -399,6 +466,7 @@ final class Delivery {
     if (engineStarted || c == null) return;
     long dispatcher = ResumeStore.dispatcher(c);
     if (dispatcher == 0) return;
+    if (missingHandler != 0 && missingHandler == ResumeStore.handler(c)) return;
     engineStarted = background.start(c, dispatcher);
   }
 
@@ -427,6 +495,7 @@ final class Delivery {
     saveScheduled = false;
     inFlight.clear();
     context = null;
+    missingHandler = 0;
   }
 
   /** Writes the waiting positions now and waits for it, for tests. */

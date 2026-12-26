@@ -699,6 +699,155 @@ public class ResumeTest {
     assertEquals(1, background.stops);
   }
 
+  /** The last event sent to {@code receiver}. */
+  private static JSONObject last(Events receiver) throws Exception {
+    return new JSONObject(receiver.events.get(receiver.events.size() - 1));
+  }
+
+  @Test
+  public void failuresAreCountedForTheNextReceiverAndOnTheDevice() throws Exception {
+    Delivery.loadPending(app, true);
+    Events first = new Events();
+    Delivery.addReceiver(1, 7, false, first);
+    Delivery.enqueue(app, location(35.1));
+    Delivery.enqueue(app, location(35.2));
+    assertEquals(0, new JSONObject(first.events.get(0)).getInt("attempts"));
+    long seq = new JSONObject(first.events.get(0)).getLong("seq");
+    Delivery.failed(seq, 1);
+    // The receiver tries it again itself.
+    assertEquals(2, first.events.size());
+
+    Events second = new Events();
+    Delivery.addReceiver(2, 8, false, second);
+    Delivery.removeReceiver(1);
+    assertEquals(2, second.events.size());
+    assertEquals(1, new JSONObject(second.events.get(0)).getInt("attempts"));
+    assertEquals(35.1, new JSONObject(second.events.get(0)).getDouble("lat"), 0);
+    assertEquals(0, new JSONObject(second.events.get(1)).getInt("attempts"));
+
+    // The process ends.
+    Delivery.failed(seq, 2);
+    Delivery.saveNow();
+    Delivery.reset();
+    Delivery.loadPending(app, true);
+    Events next = new Events();
+    Delivery.addReceiver(3, 9, false, next);
+    assertEquals(2, next.events.size());
+    assertEquals(2, new JSONObject(next.events.get(0)).getInt("attempts"));
+    assertEquals(0, new JSONObject(next.events.get(1)).getInt("attempts"));
+  }
+
+  @Test
+  public void aFailureOfAnEventThatIsGoneIsIgnored() throws Exception {
+    Delivery.loadPending(app, true);
+    Events receiver = new Events();
+    Delivery.addReceiver(1, 7, false, receiver);
+    Delivery.enqueue(app, location(35.1));
+    long seq = last(receiver).getLong("seq");
+    Delivery.clear(app);
+    Delivery.failed(seq, 1);
+    Delivery.saveNow();
+    assertEquals(0, Delivery.queued());
+    assertFalse(pendingFile().exists());
+  }
+
+  @Test
+  public void eventsOnlyInMemoryHaveNoAttempts() throws Exception {
+    Events receiver = new Events();
+    Delivery.addReceiver(1, 7, false, receiver);
+    Delivery.enqueue(app, location(35.1));
+    assertFalse(last(receiver).has("attempts"));
+  }
+
+  @Test
+  public void aFileWithoutAttemptsIsRead() throws Exception {
+    write(pendingFile(), "[" + POSITION + "]");
+    Delivery.loadPending(app, false);
+    Events receiver = new Events();
+    Delivery.addReceiver(1, 7, false, receiver);
+    assertEquals(0, last(receiver).getInt("attempts"));
+    assertEquals(35.6812, last(receiver).getDouble("lat"), 0);
+  }
+
+  @Test
+  public void stopTellsTheReceiverNotToTryAgain() throws Exception {
+    ResumeStore.setHandles(app, 11, 22);
+    Delivery.loadPending(app, true);
+    Delivery.enqueue(app, location(35.1));
+    Events headless = new Events();
+    Delivery.addReceiver(1, 99, true, headless);
+    long seq = last(headless).getLong("seq");
+    Delivery.failed(seq, 1);
+    Delivery.trackingEnded();
+    Delivery.clear(app);
+    assertEquals("stopped", last(headless).getString("type"));
+    assertEquals(seq, last(headless).getLong("seq"));
+    assertEquals("until it has acknowledged it", 0, background.stops);
+    Delivery.acknowledge(seq);
+    assertEquals(1, background.stops);
+    Delivery.saveNow();
+    assertFalse(pendingFile().exists());
+  }
+
+  @Test
+  public void stopWithNothingInFlightSendsNothing() {
+    Events receiver = new Events();
+    Delivery.addReceiver(1, 7, false, receiver);
+    Delivery.clear(app);
+    assertEquals(0, receiver.events.size());
+  }
+
+  @Test
+  public void withoutItsHandlerTheIsolateEndsAndThePositionsWait() throws Exception {
+    ResumeStore.setHandles(app, 11, 22);
+    Delivery.loadPending(app, true);
+    Delivery.enqueue(app, location(35.1));
+    Delivery.addReceiver(1, 99, true, new Events());
+    Delivery.handlerMissing(1, 22);
+    assertEquals(1, background.stops);
+    // Not started again for the same handler.
+    Delivery.enqueue(app, location(35.2));
+    assertEquals(1, background.starts);
+    assertEquals(2, Delivery.queued());
+
+    // The app sets its handler again and gets them.
+    ResumeStore.setHandles(app, 11, 33);
+    Events appIsolate = new Events();
+    Delivery.addReceiver(2, 7, false, appIsolate);
+    assertEquals(2, appIsolate.events.size());
+    // It ends too: the isolate starts, with the new handler.
+    Delivery.removeReceivers(7);
+    assertEquals(2, background.starts);
+  }
+
+  @Test
+  public void withoutItsHandlerTheIsolateStartsOnceAlsoInMemory() throws Exception {
+    ResumeStore.setHandles(app, 11, 22);
+    Delivery.loadPending(app, false);
+    Delivery.enqueue(app, location(35.1));
+    Delivery.addReceiver(1, 99, true, new Events());
+    Delivery.handlerMissing(1, 22);
+    for (int i = 0; i < 5; i++) Delivery.enqueue(app, location(35.2 + i / 100.0));
+    assertEquals(1, background.starts);
+    assertEquals(6, Delivery.queued());
+    // The app sets its handler: the next time, the isolate starts again.
+    ResumeStore.setHandles(app, 11, 33);
+    Delivery.enqueue(app, location(35.3));
+    assertEquals(2, background.starts);
+  }
+
+  @Test
+  public void aMissingHandlerIsReportedByTheCurrentIsolateOnly() {
+    ResumeStore.setHandles(app, 11, 22);
+    Events appIsolate = new Events();
+    Delivery.addReceiver(1, 7, false, appIsolate);
+    Delivery.enqueue(app, location(35.1));
+    Delivery.handlerMissing(5, 22);
+    assertEquals(0, background.stops);
+    Delivery.removeReceivers(7);
+    assertEquals(1, background.starts);
+  }
+
   @Test
   public void memoryPendingPositionsWriteNothing() throws Exception {
     Delivery.loadPending(app, false);

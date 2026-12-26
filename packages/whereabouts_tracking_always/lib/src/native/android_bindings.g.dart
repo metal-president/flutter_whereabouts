@@ -154,7 +154,8 @@ extension WhereaboutsTrackingAlwaysBridge$EventListener$$Methods
 
   /// from: `public abstract void onEvent(java.lang.String json)`
   ///
-  /// {@code json}: a JSON object with {@code seq} and the position.
+  /// {@code json}: a JSON object with {@code seq} and the position, or one of
+  /// the {@code type} {@code stopped} after \#stopAll.
   void onEvent(jni$_.JString json) {
     final _$$selfRef = reference;
     final _$json = json.reference;
@@ -1018,6 +1019,74 @@ extension type WhereaboutsTrackingAlwaysBridge._(jni$_.JObject _$this)
   static void acknowledge(core$_.int seq) {
     final _$$classRef = _class.reference;
     _acknowledge(_$$classRef.pointer, _id_acknowledge.pointer, seq).check();
+  }
+
+  static final _id_failed = _class.staticMethodId(r'failed', r'(JI)V');
+
+  static final _failed =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<(jni$_.Int64, jni$_.Int32)>,
+              )
+            >
+          >('globalEnv_CallStaticVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              core$_.int,
+              core$_.int,
+            )
+          >();
+
+  /// from: `static public void failed(long seq, int attempts)`
+  ///
+  /// Records that the handler has failed {@code attempts} times for the event
+  /// {@code seq}, which it gets again.
+  static void failed(core$_.int seq, core$_.int attempts) {
+    final _$$classRef = _class.reference;
+    _failed(_$$classRef.pointer, _id_failed.pointer, seq, attempts).check();
+  }
+
+  static final _id_handlerMissing = _class.staticMethodId(
+    r'handlerMissing',
+    r'(JJ)V',
+  );
+
+  static final _handlerMissing =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<(jni$_.Int64, jni$_.Int64)>,
+              )
+            >
+          >('globalEnv_CallStaticVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              core$_.int,
+              core$_.int,
+            )
+          >();
+
+  /// from: `static public void handlerMissing(long receiver, long handler)`
+  ///
+  /// Ends the background isolate, {@code receiver}, which did not find the
+  /// stored handler {@code handler}; its unacknowledged events wait.
+  static void handlerMissing(core$_.int receiver, core$_.int handler) {
+    final _$$classRef = _class.reference;
+    _handlerMissing(
+      _$$classRef.pointer,
+      _id_handlerMissing.pointer,
+      receiver,
+      handler,
+    ).check();
   }
 }
 
