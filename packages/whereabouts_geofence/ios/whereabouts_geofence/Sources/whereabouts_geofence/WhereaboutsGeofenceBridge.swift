@@ -519,7 +519,34 @@ struct EarlyCrossing {
   let isEntry: Bool
   let time: Date
   /// The last position Core Location knew when iOS last reported it.
-  var location: CLLocation?
+  private(set) var location: CLLocation?
+  /// Of those known when iOS reported it, the one farthest outside of the
+  /// region, less its accuracy.
+  private(set) var outermost: CLLocation?
+
+  init(region: CLRegion, id: String?, isEntry: Bool, time: Date, location: CLLocation?) {
+    self.region = region
+    self.id = id
+    self.isEntry = isEntry
+    self.time = time
+    self.location = location
+    outermost = location
+  }
+
+  /// iOS reported it again, and Core Location knew [position] then.
+  mutating func reportedAgain(_ position: CLLocation?) {
+    guard let position else { return }
+    location = position
+    if distanceOutside(position) >= distanceOutside(outermost) { outermost = position }
+  }
+
+  private func distanceOutside(_ position: CLLocation?) -> Double {
+    guard let position, position.horizontalAccuracy >= 0,
+      time.timeIntervalSince(position.timestamp) < 30, let circle = region as? CLCircularRegion
+    else { return -.infinity }
+    let center = CLLocation(latitude: circle.center.latitude, longitude: circle.center.longitude)
+    return position.distance(from: center) - circle.radius - position.horizontalAccuracy
+  }
 }
 
 /// The state kept across launches, in a JSON file in Application Support:
@@ -787,6 +814,8 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   private var initialEnter: [String: Date] = [:]
   private var backgroundRunning = false
   private var backgroundTimer: Timer?
+  /// Whether the app has just been opened and its isolate may start receiving.
+  private var waitsForApp = false
 
   var handlerHandle: Int64 { store.handler }
 
@@ -1107,11 +1136,14 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     let early = store.early
     store.early = []
     let leftIt = early.contains { $0.region.identifier == Rotation.boundaryId }
+    let held = store.heldExits.intersection(early.compactMap(\.id))
     // As at launch: nothing is known about what happened meanwhile. After
     // leaving the boundary, first those chosen before, so that the ones chosen
     // next are known to be new.
     sync(position: leftIt ? lastCenter : manager.location, fresh: [], quiet: true)
     if leftIt { leftBoundary() }
+    // Also of those not chosen any more: what came is handled as if they were.
+    store.heldExits.formUnion(held)
     askWatches()
     for crossing in early where crossing.id != nil {
       replayed = crossing
@@ -1134,7 +1166,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     {
       // iOS may report the same one twice in a row: the second time perhaps
       // with a better position.
-      store.early[last].location = manager?.location ?? store.early[last].location
+      store.early[last].reportedAgain(manager?.location)
     } else {
       if store.early.count >= GeofenceStore.maxEvents { store.early.removeFirst() }
       store.early.append(
@@ -1226,7 +1258,9 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
       ] {
         NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) {
           [weak self] _ in
-          GeofenceThread.shared.run { self?.deliver() }
+          // (Posted on the main thread.)
+          let isOpen = UIApplication.shared.applicationState != .background
+          GeofenceThread.shared.run { self?.unlocked(isOpen: isOpen) }
         }
       }
     }
@@ -1237,6 +1271,21 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
       deliver()
     } else {
       _ = GeofenceThread.shared.after(3) { self.deliver() }
+    }
+  }
+
+  /// The file can perhaps be read now. When the app is open, its isolate gets
+  /// a few seconds to start receiving, as at launch.
+  private func unlocked(isOpen: Bool) {
+    waitsForApp = isOpen
+    deliver()
+    guard isOpen else { return }
+    // Also when the user leaves the app at once.
+    let time = BackgroundTime()
+    _ = GeofenceThread.shared.after(3) {
+      self.waitsForApp = false
+      self.deliver()
+      time.end()
     }
   }
 
@@ -1572,7 +1621,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
       ($0.headless ? 0 : 1, $0.order) < ($1.headless ? 0 : 1, $1.order)
     }
     guard let target else {
-      if store.dispatcher != 0 && !backgroundRunning { beginBackground() }
+      if store.dispatcher != 0 && !backgroundRunning && !waitsForApp { beginBackground() }
       return
     }
     for event in waiting {
@@ -1723,7 +1772,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   /// The last known position, if it is recent and farther outside [spec] than
   /// its accuracy plus the margin.
   private func surelyOutside(_ spec: GeofenceSpec) -> CLLocation? {
-    guard let last = lastLocation, last.horizontalAccuracy >= 0,
+    guard let last = replayed?.outermost ?? lastLocation, last.horizontalAccuracy >= 0,
       now.timeIntervalSince(last.timestamp) < 30,
       spec.edge(last) - last.horizontalAccuracy > spec.checkMargin
     else { return nil }

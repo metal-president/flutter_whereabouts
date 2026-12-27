@@ -31,12 +31,13 @@ private final class Phone {
   var latitude = 35.0
   /// Whether Core Location knows the position.
   var hasPosition = true
+  var accuracy = 5.0
 
   var location: CLLocation? {
     guard hasPosition else { return nil }
     return CLLocation(
       coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: 139), altitude: 0,
-      horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: time)
+      horizontalAccuracy: accuracy, verticalAccuracy: 5, timestamp: time)
   }
 
   func contains(_ region: CLCircularRegion) -> Bool {
@@ -293,6 +294,83 @@ final class GeofenceServiceTests: XCTestCase {
     let after = eventsWithTime()
     XCTAssertEqual(after.map(\.0), ["exit home"])
     XCTAssertEqual(after.first?.1, left)
+  }
+
+  func testAWorsePositionOfTheSecondReportChangesNothing() throws {
+    let check: [String: Any] = ["margin": 0, "timeoutMillis": 20_000, "reportIfUnknown": false]
+    try startLocked([geofence("home", 35, check: check)])
+    let home = try XCTUnwrap(phone.regions.values.first)
+    move(to: 35.01)
+    phone.accuracy = 3000
+    onThread { [self] in service.locationManager(manager, didExitRegion: home) }
+    unlock()
+    XCTAssertEqual(events(), ["exit home"])
+  }
+
+  func testAnExitWithinTheMarginCountsByItsLastPosition() throws {
+    let check: [String: Any] = ["margin": 200, "timeoutMillis": 20_000, "reportIfUnknown": true]
+    try startLocked([geofence("home", 35, check: check)])
+    let home = try XCTUnwrap(phone.regions.values.first)
+    // Some 20 m past the border, then somewhere farther away.
+    move(to: 35.002)
+    phone.latitude = 35.0045
+    phone.accuracy = 310
+    onThread { [self] in service.locationManager(manager, didExitRegion: home) }
+    phone.accuracy = 5
+    move(to: 35, after: 7200)
+    unlock()
+    XCTAssertEqual(events(), ["exit home", "enter home"])
+  }
+
+  func testAnExitHeldBackStaysKnownWhenOthersAreNearerAtTheUnlock() throws {
+    let check: [String: Any] = ["margin": 0, "timeoutMillis": 20_000, "reportIfUnknown": false]
+    startApp()
+    try add(
+      (0..<30).map { geofence($0 == 0 ? "home" : "f\($0)", 35 + Double($0) / 100, check: check) })
+    XCTAssertEqual(events(), ["enter home"])
+    phone.hasPosition = false
+    move(to: 35.005)
+    answerChecks(false)
+    XCTAssertEqual(events(), [])
+    phone.hasPosition = true
+    lock(true)
+    startApp()
+    move(to: 35)
+    // Not past the boundary.
+    move(to: 35.155)
+    unlock()
+    XCTAssertEqual(events(), ["exit home"])
+  }
+
+  func testTheOpenedAppGetsTheEventsBeforeTheUnlock() throws {
+    let hooks = (WhereaboutsGeofenceBridge.startBackground, WhereaboutsGeofenceBridge.stopBackground)
+    defer {
+      (WhereaboutsGeofenceBridge.startBackground, WhereaboutsGeofenceBridge.stopBackground) = hooks
+    }
+    var starts = 0
+    WhereaboutsGeofenceBridge.startBackground = { _ in
+      starts += 1
+      return true
+    }
+    startApp()
+    onThread { [self] in service.storeHandles(dispatcher: 5, handler: 6) }
+    try add([geofence("home", 35)])
+    XCTAssertEqual(events(), ["enter home"])
+    lock(true)
+    startApp()
+    onThread { [self] in service.stopReceiving(1) }
+    move(to: 35.1)
+    unlock([
+      UIApplication.protectedDataDidBecomeAvailableNotification,
+      UIApplication.didBecomeActiveNotification,
+    ])
+    let done = expectation(description: "main")
+    DispatchQueue.main.async { done.fulfill() }
+    wait(for: [done], timeout: 5)
+    // The test runs in the foreground: its isolate is about to listen.
+    XCTAssertEqual(starts, 0)
+    onThread { [self] in service.startReceiving(2, engine: 1, headless: false, port: port) }
+    XCTAssertEqual(events(), ["exit home"])
   }
 
   func testEveryChangeBeforeTheUnlockComes() throws {
