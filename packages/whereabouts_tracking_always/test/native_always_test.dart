@@ -1,34 +1,61 @@
 import 'dart:async';
+import 'dart:ui' show PluginUtilities;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whereabouts/whereabouts.dart';
 import 'package:whereabouts_tracking/internal.dart';
+import 'package:whereabouts_tracking_always/src/handler_feed.dart';
 import 'package:whereabouts_tracking_always/src/native/native_always.dart';
+import 'package:whereabouts_tracking_always/src/platform.dart';
 import 'package:whereabouts_tracking_always/whereabouts_tracking_always.dart';
 
 final class _Bridge implements ReceiverBridge {
   final acknowledged = <int>[];
+
+  /// The failures recorded, as (seq, attempts).
+  final failures = <(int, int)>[];
+
+  /// The handles that were not found.
+  final missing = <int>[];
+  int handle = 0;
+
+  /// Stored by another isolate right after [handle] was read.
+  int? nextHandle;
+  int receivers = 0;
   void Function(String json)? onEvent;
 
   @override
   void storeHandles(int dispatcher, int handler) {}
 
   @override
-  int handlerHandle() => 0;
+  int handlerHandle() {
+    final stored = handle;
+    handle = nextHandle ?? handle;
+    return stored;
+  }
 
   @override
   void startReceiving(
     int receiver, {
     required bool headless,
     required void Function(String json) onEvent,
-  }) => this.onEvent = onEvent;
+  }) {
+    receivers++;
+    this.onEvent = onEvent;
+  }
 
   @override
   void stopReceiving(int receiver) {}
 
   @override
   void acknowledge(int seq) => acknowledged.add(seq);
+
+  @override
+  void failed(int seq, int attempts) => failures.add((seq, attempts));
+
+  @override
+  void handlerMissing(int receiver, int handle) => missing.add(handle);
 
   @override
   void stopAll() {}
@@ -83,9 +110,63 @@ Future<void> _slowHandler(LocationEvent event) async {
 
 Future<void> _handler(LocationEvent event) async => _calls.add(event);
 
+@pragma('vm:entry-point')
 Future<void> _failingHandler(LocationEvent event) async {
   _calls.add(event);
   throw StateError('failed');
+}
+
+/// What the next calls of [_scriptedHandler] do; once empty, it succeeds.
+final _script = <Future<void> Function()>[];
+
+@pragma('vm:entry-point')
+Future<void> _scriptedHandler(LocationEvent event) async {
+  _calls.add(event);
+  if (_script.isNotEmpty) await _script.removeAt(0)();
+}
+
+Future<void> _fail() async => throw StateError('failed');
+
+/// The timestamps of the handler's calls, in milliseconds.
+List<int> get _times => [
+  for (final e in _calls)
+    (e as PositionUpdate).position.timestamp.millisecondsSinceEpoch,
+];
+
+/// The position of a watch with the time [milliseconds].
+PositionUpdate _at(int milliseconds) => PositionUpdate(
+  Position(
+    latitude: 35 + milliseconds / 1000,
+    longitude: 139.76,
+    horizontalAccuracy: 5,
+    timestamp: DateTime.fromMillisecondsSinceEpoch(milliseconds, isUtc: true),
+  ),
+);
+
+/// An event of the bridge that is kept on the device, with the time [seq].
+String _kept(int seq, {int attempts = 0}) =>
+    '{"seq":$seq,"attempts":$attempts,"lat":35.6812,"lng":139.7671,"acc":5,'
+    '"time":$seq}';
+
+/// Collects what is reported to [FlutterError.onError] while [body] runs.
+Future<List<FlutterErrorDetails>> _reports(Future<void> Function() body) async {
+  final errors = <FlutterErrorDetails>[];
+  final previous = FlutterError.onError;
+  FlutterError.onError = errors.add;
+  try {
+    await body();
+  } finally {
+    FlutterError.onError = previous;
+  }
+  return errors;
+}
+
+/// Waits, at most 10 seconds, until [test] is true.
+Future<void> _until(bool Function() test) async {
+  for (var i = 0; i < 1000 && !test(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  expect(test(), isTrue);
 }
 
 /// A position event of the bridge, [north] meters north of 35° N 139° E.
@@ -104,6 +185,7 @@ String _position(
 void main() {
   setUp(() {
     _calls.clear();
+    _script.clear();
     _gate = Completer<void>();
   });
 
@@ -319,5 +401,421 @@ void main() {
     await pumpEventQueue();
     expect(_calls, hasLength(2));
     expect(bridge.acknowledged, [1, 2]);
+  });
+
+  group('an event kept on the device', () {
+    const second = Duration(seconds: 1);
+    late _Platform platform;
+    late _Bridge bridge;
+
+    setUp(() async {
+      platform = _Platform();
+      bridge = platform.bridge;
+      await platform.setBackgroundHandler(_scriptedHandler);
+    });
+
+    testWidgets('is handled again after a failure, before the next ones', (
+      tester,
+    ) async {
+      _script.add(_fail);
+      final errors = await _reports(() async {
+        bridge
+          ..onEvent!(_kept(1))
+          ..onEvent!(_kept(2));
+        await tester.pump();
+        expect(_times, [1]);
+        expect(bridge.failures, [(1, 1)]);
+        expect(bridge.acknowledged, isEmpty);
+        await tester.pump(second);
+        await tester.pump();
+      });
+      expect(_times, [1, 1, 2]);
+      expect(bridge.acknowledged, [1, 2]);
+      expect('${errors.single.context}', 'while handling a location event');
+    });
+
+    testWidgets('and handled again comes before those of two watches, which '
+        'come once each', (tester) async {
+      final feed = HandlerFeed.of(platform);
+      final first = feed.add();
+      _script.add(_fail);
+      final errors = await _reports(() async {
+        bridge.onEvent!(_kept(1));
+        first.onEvent(_at(2));
+        await tester.pump();
+        // Starts and takes over while the failed one waits.
+        final second = feed.add()
+          ..onEvent(_at(2))
+          ..onEvent(_at(3));
+        first.onEvent(_at(3));
+        second.end();
+        first.onEvent(_at(4));
+        expect(_times, [1]);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+      });
+      expect(_times, [1, 1, 2, 3, 4]);
+      expect(bridge.acknowledged, [1]);
+      expect(errors, hasLength(1));
+    });
+
+    testWidgets('is not handled again after TrackingAlways.stop, and a watch '
+        'started then begins a new record', (tester) async {
+      TrackingAlwaysRegistry.install(platform);
+      addTearDown(TrackingAlwaysRegistry.reset);
+      HandlerFeed.of(platform)
+        ..add()
+        ..add().onEvent(_at(5));
+      await tester.pump();
+      _calls.clear();
+      _script.add(_fail);
+      await _reports(() async {
+        bridge.onEvent!(_kept(1));
+        await tester.pump();
+        await TrackingAlways.stop();
+        // The system gives a new watch the position it determined last.
+        HandlerFeed.of(platform).add().onEvent(_at(5));
+        await tester.pump(const Duration(seconds: 10));
+      });
+      expect(_times, [1, 5]);
+      expect(bridge.acknowledged, [1]);
+    });
+
+    testWidgets('is dropped after three failures, and the next one handled', (
+      tester,
+    ) async {
+      _script.addAll([_fail, _fail, _fail]);
+      final errors = await _reports(() async {
+        bridge
+          ..onEvent!(_kept(1))
+          ..onEvent!(_kept(2));
+        await tester.pump();
+        await tester.pump(second);
+        expect(_times, [1, 1]);
+        await tester.pump(second * 4);
+        expect(_times, [1, 1]);
+        await tester.pump(second);
+        await tester.pump();
+      });
+      expect(_times, [1, 1, 1, 2]);
+      expect(bridge.failures, [(1, 1), (1, 2)]);
+      expect(bridge.acknowledged, [1, 2]);
+      expect(errors, hasLength(3));
+      expect(
+        '${errors.last.context}',
+        'while handling a location event, dropped after 3 failed attempts',
+      );
+      for (final error in errors) {
+        expect(error.toString(), isNot(contains('35.6812')));
+        expect(error.toString(), isNot(contains('139.7671')));
+      }
+    });
+
+    testWidgets('is handled again also when FlutterError.onError throws', (
+      tester,
+    ) async {
+      _script.addAll([_fail, _fail, _fail]);
+      final uncaught = <Object>[];
+      final previous = FlutterError.onError;
+      FlutterError.onError = (_) => throw StateError('reporter down');
+      addTearDown(() => FlutterError.onError = previous);
+      await runZonedGuarded(() async {
+        bridge
+          ..onEvent!(_kept(1))
+          ..onEvent!(_kept(2));
+        await tester.pump();
+        await tester.pump(second);
+        await tester.pump(second * 5);
+        await tester.pump();
+      }, (error, _) => uncaught.add(error));
+      FlutterError.onError = previous;
+      expect(_times, [1, 1, 1, 2]);
+      expect(bridge.failures, [(1, 1), (1, 2)]);
+      expect(bridge.acknowledged, [1, 2]);
+      expect(uncaught, hasLength(3));
+    });
+
+    testWidgets('that failed in an earlier process has fewer attempts left', (
+      tester,
+    ) async {
+      _script.addAll([_fail, _fail]);
+      final errors = await _reports(() async {
+        bridge.onEvent!(_kept(1, attempts: 2));
+        await tester.pump();
+      });
+      expect(_times, [1]);
+      expect(bridge.acknowledged, [1]);
+      expect('${errors.single.context}', contains('dropped'));
+    });
+
+    testWidgets('is handled once more with a count beyond the limit', (
+      tester,
+    ) async {
+      bridge.onEvent!(_kept(1, attempts: 7));
+      await tester.pump();
+      expect(_times, [1]);
+      expect(bridge.acknowledged, [1]);
+    });
+
+    testWidgets('is handled again when the handler runs too long', (
+      tester,
+    ) async {
+      final slow = Completer<void>();
+      _script.add(() => slow.future);
+      final errors = await _reports(() async {
+        bridge.onEvent!(_kept(1));
+        await tester.pump(NativeTrackingAlways.handlerTimeout);
+        expect(bridge.failures, [(1, 1)]);
+        await tester.pump(second);
+      });
+      expect(_times, [1, 1]);
+      expect(bridge.acknowledged, [1]);
+      expect(errors.single.exception, isA<TimeoutException>());
+      slow.complete();
+      await tester.pump();
+      expect(bridge.acknowledged, [1]);
+    });
+
+    testWidgets('is done when a handler that ran too long still completes '
+        'before the next attempt', (tester) async {
+      final slow = Completer<void>();
+      _script.add(() => slow.future);
+      await _reports(() async {
+        bridge
+          ..onEvent!(_kept(1))
+          ..onEvent!(_kept(2));
+        await tester.pump(NativeTrackingAlways.handlerTimeout);
+        slow.complete();
+        await tester.pump();
+      });
+      expect(_times, [1, 2]);
+      expect(bridge.acknowledged, [1, 2]);
+    });
+
+    testWidgets('is done when a handler that ran too long completes during '
+        'the next attempt', (tester) async {
+      final slow = Completer<void>();
+      final last = Completer<void>();
+      _script.addAll([() => slow.future, () => last.future]);
+      final errors = await _reports(() async {
+        bridge.onEvent!(_kept(1, attempts: 1));
+        await tester.pump(NativeTrackingAlways.handlerTimeout);
+        await tester.pump(second * 5);
+        expect(_times, [1, 1]);
+        bridge.onEvent!(_kept(2));
+        slow.complete();
+        await tester.pump();
+        // The attempt that still runs is waited for: one event at a time.
+        expect(_times, [1, 1]);
+        last.completeError(StateError('already stored'));
+        await tester.pump();
+      });
+      expect(_times, [1, 1, 2]);
+      expect(bridge.acknowledged, [1, 2]);
+      expect(errors.single.exception, isA<TimeoutException>());
+    });
+
+    testWidgets('is not handled again after stop', (tester) async {
+      _script.addAll([_fail, _fail]);
+      await _reports(() async {
+        bridge
+          ..onEvent!(_kept(1))
+          ..onEvent!(_kept(2));
+        await tester.pump();
+        await platform.stop();
+        await tester.pump();
+        await tester.pump(second * 10);
+      });
+      // The one behind it gets its one call, as without a failure.
+      expect(_times, [1, 2]);
+      expect(bridge.acknowledged, [1, 2]);
+      // A new watch: its events are handled again.
+      _script.add(_fail);
+      await _reports(() async {
+        bridge.onEvent!(_kept(3));
+        await tester.pump();
+        await tester.pump(second);
+      });
+      expect(_times, [1, 2, 3, 3]);
+    });
+
+    testWidgets('is not handled again after a stop from another isolate', (
+      tester,
+    ) async {
+      _script.add(_fail);
+      await _reports(() async {
+        bridge.onEvent!(_kept(1));
+        await tester.pump();
+        bridge.onEvent!('{"type":"stopped","seq":1}');
+        await tester.pump();
+        expect(bridge.acknowledged, [1]);
+        await tester.pump(second * 10);
+      });
+      expect(_times, [1]);
+    });
+
+    testWidgets('is not handled again when the handler calls stop and fails', (
+      tester,
+    ) async {
+      _script.add(() async {
+        await platform.stop();
+        throw StateError('failed');
+      });
+      await _reports(() async {
+        bridge.onEvent!(_kept(1));
+        await tester.pump();
+        await tester.pump(second * 10);
+      });
+      expect(_times, [1]);
+      expect(bridge.acknowledged, [1]);
+    });
+
+    testWidgets('goes to the next receiver when this one ends while it '
+        'waits', (tester) async {
+      _script.add(_fail);
+      await _reports(() async {
+        bridge.onEvent!(_kept(1));
+        await tester.pump();
+        await platform.setBackgroundHandler(null);
+        await tester.pump(second * 10);
+      });
+      expect(_times, [1]);
+      expect(bridge.acknowledged, isEmpty);
+      // The bridge sends it again.
+      await platform.setBackgroundHandler(_scriptedHandler);
+      bridge.onEvent!(_kept(1, attempts: 1));
+      await tester.pump();
+      expect(_times, [1, 1]);
+      expect(bridge.acknowledged, [1]);
+    });
+
+    testWidgets('is not pushed out by the events of a running watch', (
+      tester,
+    ) async {
+      final slow = Completer<void>();
+      _script.add(() => slow.future);
+      bridge
+        ..onEvent!(_kept(1))
+        ..onEvent!(_kept(2));
+      for (var i = 0; i < NativeTrackingAlways.maxPending + 5; i++) {
+        unawaited(platform.handle(const ServiceEnabled()));
+      }
+      await tester.pump();
+      expect(bridge.acknowledged, isEmpty);
+      slow.complete();
+      await tester.pump();
+      expect(bridge.acknowledged, [1, 2]);
+      expect(_calls, hasLength(2 + NativeTrackingAlways.maxPending));
+    });
+
+    testWidgets('leaves no timer behind', (tester) async {
+      _script.add(_fail);
+      await _reports(() async {
+        bridge.onEvent!(_kept(1));
+        await tester.pump();
+        await platform.stop();
+        await tester.pump();
+      });
+      // testWidgets fails with a pending timer.
+    });
+  });
+
+  testWidgets('an event that is only in memory is handled once', (
+    tester,
+  ) async {
+    final platform = _Platform();
+    await platform.setBackgroundHandler(_scriptedHandler);
+    _script.add(_fail);
+    await _reports(() async {
+      platform.bridge.onEvent!(_position(1, time: 1));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+    });
+    expect(_times, [1]);
+    expect(platform.bridge.failures, isEmpty);
+    expect(platform.bridge.acknowledged, [1]);
+  });
+
+  group('in the background isolate, without a handler', () {
+    for (final (name, event) in [
+      ('kept on the device', _kept),
+      ('only in memory', (int seq) => _position(seq, time: seq)),
+    ]) {
+      test('events $name wait, and the handler is reported missing', () async {
+        final platform = _Platform()..runInBackground();
+        // Of a function that no longer exists.
+        final bridge = platform.bridge..handle = 987654321;
+        final errors = await _reports(() async {
+          bridge
+            ..onEvent!(event(1))
+            ..onEvent!(event(2));
+          await pumpEventQueue();
+        });
+        expect(bridge.acknowledged, isEmpty);
+        expect(bridge.missing, [987654321]);
+        expect('${errors.single.exception}', contains('was not found'));
+      });
+    }
+
+    test('events of a watch are reported once', () async {
+      final platform = _Platform()..bridge.handle = 987654321;
+      final errors = await _reports(() async {
+        await platform.handle(const ServiceDisabled());
+        await platform.handle(const ServiceEnabled());
+      });
+      expect('${errors.single.exception}', contains('was not found'));
+    });
+
+    test('the handler reported missing is the one looked up, not one stored '
+        'meanwhile', () async {
+      final platform = _Platform()..runInBackground();
+      final bridge = platform.bridge
+        ..handle = 987654321
+        ..nextHandle = 123;
+      await _reports(() async {
+        bridge.onEvent!(_kept(1));
+        await pumpEventQueue();
+      });
+      expect(bridge.missing, [987654321]);
+    });
+
+    test('after a failure, the handler stored by then is called', () async {
+      int handleOf(TrackingHandler handler) =>
+          PluginUtilities.getCallbackHandle(handler)!.toRawHandle();
+      final platform = _Platform()..runInBackground();
+      final bridge = platform.bridge..handle = handleOf(_failingHandler);
+      await _reports(() async {
+        bridge.onEvent!(_kept(1));
+        await _until(() => bridge.failures.isNotEmpty);
+        bridge.handle = handleOf(_scriptedHandler);
+        await _until(() => bridge.acknowledged.isNotEmpty);
+      });
+      expect(_calls, hasLength(2));
+      expect(bridge.failures, [(1, 1)]);
+      expect(bridge.acknowledged, [1]);
+
+      // Cleared: not called again, and the event waits.
+      bridge.handle = handleOf(_failingHandler);
+      await _reports(() async {
+        bridge.onEvent!(_kept(2));
+        await _until(() => bridge.failures.length == 2);
+        bridge.handle = 0;
+        await _until(() => bridge.missing.isNotEmpty);
+      });
+      expect(_calls, hasLength(3));
+      expect(bridge.missing, [0]);
+      expect(bridge.acknowledged, [1]);
+    });
+
+    test('a handler that was cleared is not reported', () async {
+      final platform = _Platform()..runInBackground();
+      final errors = await _reports(() async {
+        platform.bridge.onEvent!(_kept(1));
+        await pumpEventQueue();
+      });
+      expect(platform.bridge.acknowledged, isEmpty);
+      expect(platform.bridge.missing, [0]);
+      expect(errors, isEmpty);
+    });
   });
 }

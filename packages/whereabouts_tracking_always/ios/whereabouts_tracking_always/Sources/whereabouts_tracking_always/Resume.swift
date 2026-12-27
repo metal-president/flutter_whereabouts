@@ -250,11 +250,36 @@ final class Delivery {
 
   private struct Event {
     let seq: Int64
-    let json: String
-    let fields: [String: Any]
+    /// The position without its seq, as kept in the file, with `attempts`
+    /// once the handler has failed for it.
+    private(set) var fields: [String: Any]
     /// Whether it was read from the device, or came while `persist` was set:
     /// it stays on the device until handled, whatever `persist` says now.
     let kept: Bool
+    /// What a receiver gets: `fields` with the seq.
+    private(set) var json = ""
+
+    init?(seq: Int64, fields: [String: Any], kept: Bool) {
+      self.seq = seq
+      self.fields = fields
+      self.kept = kept
+      guard let json = encoded() else { return nil }
+      self.json = json
+    }
+
+    mutating func setAttempts(_ attempts: Int) {
+      fields["attempts"] = attempts
+      if let json = encoded() { self.json = json }
+    }
+
+    /// With `attempts` if the event is kept: Dart tries those again.
+    private func encoded() -> String? {
+      var event = fields
+      event["seq"] = seq
+      event["attempts"] = kept ? fields["attempts"] as? Int ?? 0 : nil
+      guard let data = try? JSONSerialization.data(withJSONObject: event) else { return nil }
+      return String(data: data, encoding: .utf8)
+    }
   }
 
   private var queue: [Event] = []
@@ -269,6 +294,9 @@ final class Delivery {
   /// The events sent to the current receiver and not acknowledged yet; the
   /// receiver acknowledges each one, also those it drops (or it goes away).
   private var inFlight = Set<Int64>()
+  /// The stored handler that the background isolate did not find: the isolate
+  /// is not started for it again in this process.
+  private var missingHandler: Int64 = 0
 
   /// Whether waiting positions are kept on the device (`PendingBuffer.storage`).
   var persist = false
@@ -292,14 +320,8 @@ final class Delivery {
   }
 
   private func event(_ fields: [String: Any], kept: Bool) -> Event? {
-    var event = fields
-    let seq = nextSeq
-    nextSeq += 1
-    event["seq"] = seq
-    guard let data = try? JSONSerialization.data(withJSONObject: event),
-      let json = String(data: data, encoding: .utf8)
-    else { return nil }
-    return Event(seq: seq, json: json, fields: fields, kept: kept)
+    defer { nextSeq += 1 }
+    return Event(seq: nextSeq, fields: fields, kept: kept)
   }
 
   private func trim() {
@@ -338,6 +360,11 @@ final class Delivery {
 
   /// Forgets the waiting positions, also those on the device.
   func clear() {
+    // The receiver does not try the events it has again; it acknowledges them
+    // still.
+    if !inFlight.isEmpty, let receiver = receivers.first(where: { $0.id == current }) {
+      receiver.port.send(#"{"type":"stopped","seq":\#(nextSeq - 1)}"#)
+    }
     queue.removeAll()
     loaded = true
     if let file { writer.async { Self.remove(file) } }
@@ -438,6 +465,27 @@ final class Delivery {
     stopEngineIfDone()
   }
 
+  /// The handler has failed [attempts] times for the event [seq]; the
+  /// receiver tries it again and acknowledges it later.
+  func failed(_ seq: Int64, attempts: Int) {
+    guard let index = queue.firstIndex(where: { $0.seq == seq }) else { return }
+    queue[index].setAttempts(attempts)
+    scheduleSave()
+  }
+
+  /// The background isolate, [id], did not find the stored handler [handler]:
+  /// it ends, and the waiting events stay for an app isolate, or for a
+  /// background isolate once another handler is stored.
+  func handlerMissing(_ id: Int, handler: Int64) {
+    guard receivers.contains(where: { $0.id == id && $0.headless }) else { return }
+    missingHandler = handler
+    receivers.removeAll { $0.id == id }
+    if current == id { receiverGone() }
+    engineStarted = false
+    DispatchQueue.main.async { WhereaboutsTrackingAlwaysBridge.stopBackground?() }
+    flush()
+  }
+
   /// The tracking stopped: the background isolate ends once it has handled
   /// what is left.
   func trackingEnded() {
@@ -467,7 +515,9 @@ final class Delivery {
   }
 
   private func startEngine() {
-    guard !engineStarted, Store.shared.dispatcher != 0 else { return }
+    guard !engineStarted, Store.shared.dispatcher != 0,
+      missingHandler == 0 || missingHandler != Store.shared.handler
+    else { return }
     engineStarted = true
     let dispatcher = Store.shared.dispatcher
     DispatchQueue.main.async {

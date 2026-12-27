@@ -19,6 +19,8 @@
 // end the app (iOS: `simctl terminate`, then move the simulated position a
 // few kilometers; Android: crash or remove the app), and look for
 // "background handler:" in the device log. It needs location at all times.
+// With FAIL=<n>, the handler fails the first n times it is called in an
+// isolate, to check with PENDING=storage that it gets those positions again.
 //
 // MANUAL=twice starts a watch of whereabouts_tracking_always, a second one
 // 10 seconds later, and ends the second one after 10 more seconds. It prints
@@ -39,6 +41,19 @@ const _seconds = int.fromEnvironment('SECONDS', defaultValue: 180);
 const _delay = int.fromEnvironment('DELAY');
 // PENDING=storage keeps the positions after the end on the device (resume).
 const _pending = String.fromEnvironment('PENDING');
+
+const _fail = int.fromEnvironment('FAIL');
+var _handlerCalls = 0;
+
+@pragma('vm:entry-point')
+void _failingHandler(LocationEvent event) {
+  if (++_handlerCalls <= _fail) {
+    // ignore: avoid_print
+    print('background handler: failure $_handlerCalls for $event');
+    throw StateError('failure $_handlerCalls');
+  }
+  onBackgroundLocation(event);
+}
 
 const _tracking = TrackingSettings(
   android: AndroidTrackingSettings(
@@ -101,7 +116,9 @@ void main() {
       if (_delay > 0) print('background: starting in $_delay s');
       await Future<void>.delayed(const Duration(seconds: _delay));
       if (_manual == 'resume') {
-        await TrackingAlways.setBackgroundHandler(onBackgroundLocation);
+        await TrackingAlways.setBackgroundHandler(
+          _fail > 0 ? _failingHandler : onBackgroundLocation,
+        );
       }
       final events = _manual == 'plain'
           ? Whereabouts.watch().events

@@ -70,7 +70,12 @@ abstract final class TrackingAlways {
   /// time, in order: the next one waits until the handler's future
   /// completes, at most 25 seconds, after which it starts anyway. Up to
   /// 1,000 events wait for a slow handler; beyond that the oldest are
-  /// dropped.
+  /// dropped. An event for which the handler fails is handled again only if
+  /// it is kept on the device: see [PendingBuffer.storage].
+  ///
+  /// When an update of the app renames or moves [handler], the background
+  /// isolate does not find it any more: the events wait, as chosen in
+  /// [AlwaysSettings.pending], until the app calls this again.
   ///
   /// Throws an [ArgumentError] if [handler] is not a top-level or static
   /// function.
@@ -78,8 +83,9 @@ abstract final class TrackingAlways {
       TrackingAlwaysRegistry.platform.setBackgroundHandler(handler);
 
   /// Ends every watch of [TrackingAlways] (their streams close without an
-  /// error) and the tracking that goes on after the app has ended. Can be
-  /// called from the handler.
+  /// error) and the tracking that goes on after the app has ended. An event
+  /// for which the handler has failed is not handled again. Can be called
+  /// from the handler.
   static Future<void> stop() {
     final platform = TrackingAlwaysRegistry.platform;
     HandlerFeed.of(platform).endAll();

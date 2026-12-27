@@ -96,11 +96,34 @@ extension type WhereaboutsTrackingAlwaysBridge._(objc.ObjCObject object$)
     );
   }
 
+  /// Records that the handler has failed [attempts] times for the event
+  /// [seq], which it gets again.
+  static void failed(int seq, {required int attempts}) {
+    _objc_msgSend_12xnd2d(
+      _class_WhereaboutsTrackingAlwaysBridge,
+      _sel_failed_attempts_,
+      seq,
+      attempts,
+    );
+  }
+
   /// The stored handler’s callback handle, or 0.
   static int handlerHandle() {
     return _objc_msgSend_pysgoz(
       _class_WhereaboutsTrackingAlwaysBridge,
       _sel_handlerHandle,
+    );
+  }
+
+  /// Ends the background isolate, [receiver], which did not find the stored
+  /// handler [handler]; its unacknowledged events wait. When this returns,
+  /// nothing more is posted to it.
+  static void handlerMissing(int receiver, {required int handler}) {
+    _objc_msgSend_1s6ee7t(
+      _class_WhereaboutsTrackingAlwaysBridge,
+      _sel_handlerMissing_handler_,
+      receiver,
+      handler,
     );
   }
 
@@ -383,6 +406,25 @@ final _objc_msgSend_123h3ay = objc.msgSendPointer
         >,
       )
     >();
+final _objc_msgSend_12xnd2d = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Int64,
+          ffi.Long,
+        )
+      >
+    >()
+    .asFunction<
+      void Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        int,
+        int,
+      )
+    >();
 final _objc_msgSend_151sglz = objc.msgSendPointer
     .cast<
       ffi.NativeFunction<
@@ -481,6 +523,25 @@ final _objc_msgSend_1pl9qdv = objc.msgSendPointer
       void Function(
         ffi.Pointer<objc.ObjCObjectImpl>,
         ffi.Pointer<objc.ObjCSelector>,
+      )
+    >();
+final _objc_msgSend_1s6ee7t = objc.msgSendPointer
+    .cast<
+      ffi.NativeFunction<
+        ffi.Void Function(
+          ffi.Pointer<objc.ObjCObjectImpl>,
+          ffi.Pointer<objc.ObjCSelector>,
+          ffi.Long,
+          ffi.Int64,
+        )
+      >
+    >()
+    .asFunction<
+      void Function(
+        ffi.Pointer<objc.ObjCObjectImpl>,
+        ffi.Pointer<objc.ObjCSelector>,
+        int,
+        int,
       )
     >();
 final _objc_msgSend_1w5k0al = objc.msgSendPointer
@@ -619,7 +680,11 @@ late final _sel_acknowledge_ = objc.registerName("acknowledge:");
 late final _sel_alloc = objc.registerName("alloc");
 late final _sel_allocWithZone_ = objc.registerName("allocWithZone:");
 late final _sel_detach_ = objc.registerName("detach:");
+late final _sel_failed_attempts_ = objc.registerName("failed:attempts:");
 late final _sel_handlerHandle = objc.registerName("handlerHandle");
+late final _sel_handlerMissing_handler_ = objc.registerName(
+  "handlerMissing:handler:",
+);
 late final _sel_init = objc.registerName("init");
 late final _sel_isKindOfClass_ = objc.registerName("isKindOfClass:");
 late final _sel_isRunning = objc.registerName("isRunning");
