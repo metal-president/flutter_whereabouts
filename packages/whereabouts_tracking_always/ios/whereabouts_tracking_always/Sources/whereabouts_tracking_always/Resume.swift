@@ -5,6 +5,11 @@ import Foundation
 /// settings of a running session (nil when none runs) and the Dart
 /// callback handles. A JSON file in Application Support. Used on
 /// `BackgroundThread` only.
+///
+/// The file cannot be read before the first unlock after a restart of the
+/// device, when iOS may start the app already. Until it can be, it is not
+/// written over, and what is set meanwhile is kept in memory; then both are
+/// merged and the tracking goes on (`readAgain`).
 final class Store {
   static let shared = Store()
 
@@ -17,21 +22,99 @@ final class Store {
     var lastEndTime: Double?
   }
 
-  private var contents: Contents
+  private var contents = Contents()
   private let url: URL?
+
+  /// Whether the file is there but could not be read yet.
+  private var unreadable = false
+  /// What was set while the file could not be read, and so replaces what is
+  /// in it: the callback handles, and the settings with the last end.
+  private var handlesSet = false
+  private var activeSet = false
+  /// When the tracking was stopped while the file could not be read
+  /// (milliseconds). Also kept in a file of its own, so that the tracking
+  /// does not go on if the app ends before then.
+  private var stopTime: Double?
+  private let stopURL: URL?
+  private var retryTimer: Timer?
 
   private init() {
     let directory = FileManager.default
       .urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
       .appendingPathComponent("whereabouts_tracking_always", isDirectory: true)
     url = directory?.appendingPathComponent("state.json")
-    if let url, let data = try? Data(contentsOf: url),
-      let decoded = try? JSONDecoder().decode(Contents.self, from: data)
-    {
-      contents = decoded
-    } else {
-      contents = Contents()
+    stopURL = directory?.appendingPathComponent("stopped")
+    if let stopURL, let text = try? String(contentsOf: stopURL, encoding: .utf8) {
+      stopTime = Double(text) ?? Self.now
     }
+    load()
+    if unreadable { startRetrying() }
+  }
+
+  /// Reads the file, unless it cannot be read yet, and merges what was set
+  /// meanwhile.
+  private func load() {
+    var stored = Contents()
+    if let url, FileManager.default.fileExists(atPath: url.path) {
+      guard let data = try? Data(contentsOf: url) else {
+        unreadable = true
+        return
+      }
+      // A damaged file counts as empty.
+      if let decoded = try? JSONDecoder().decode(Contents.self, from: data) { stored = decoded }
+    }
+    unreadable = false
+    if handlesSet {
+      stored.dispatcher = contents.dispatcher
+      stored.handler = contents.handler
+    }
+    if activeSet {
+      stored.active = contents.active
+      stored.lastEnd = contents.lastEnd
+      stored.lastEndTime = contents.lastEndTime
+    } else if let stopTime, stored.active != nil {
+      stored.active = nil
+      stored.lastEnd = "stopped"
+      stored.lastEndTime = stopTime
+    }
+    contents = stored
+    if handlesSet || activeSet || stopTime != nil { save() }
+  }
+
+  /// Reads the file if it could not be read so far. Once it can be, the
+  /// tracking after the app has ended goes on as at a launch, unless it was
+  /// stopped, a session runs, or [resume] is false: it is about to be stopped.
+  func readAgain(resume: Bool = true) {
+    guard unreadable else { return }
+    load()
+    guard !unreadable else { return }
+    retryTimer?.invalidate()
+    retryTimer = nil
+    if resume { Sessions.shared.launch() }
+  }
+
+  private func setStopTime(_ time: Double?) {
+    guard time != stopTime else { return }
+    stopTime = time
+    guard let stopURL else { return }
+    if let time {
+      try? FileManager.default.createDirectory(
+        at: stopURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+      // Not protected, so that it can be written and read before the first
+      // unlock.
+      try? Data(String(time).utf8).write(to: stopURL, options: [.atomic, .noFileProtection])
+    } else {
+      try? FileManager.default.removeItem(at: stopURL)
+    }
+  }
+
+  /// Tries every two seconds while the app runs, which iOS may allow for only
+  /// a few seconds at a time in the background. Nothing tells a suspended app
+  /// about the unlock.
+  private func startRetrying() {
+    let timer = Timer(timeInterval: 2, repeats: true) { _ in Store.shared.readAgain() }
+    RunLoop.current.add(timer, forMode: .default)
+    retryTimer = timer
   }
 
   var active: TrackingConfig? { contents.active }
@@ -41,6 +124,10 @@ final class Store {
   func setActive(_ config: TrackingConfig?) {
     // No tracking after the app has ended: no region to start the app again.
     if config == nil { ResumeRegion.remove() }
+    if unreadable {
+      activeSet = true
+      setStopTime(config == nil ? Self.now : nil)
+    }
     guard contents.active != config else { return }
     contents.active = config
     // A new watch: the previous end is no longer news.
@@ -60,26 +147,55 @@ final class Store {
   /// `permissionMissing`, `failed`) and stops the tracking after the app has
   /// ended.
   func recordEnd(_ reason: String) {
+    if unreadable {
+      activeSet = true
+      setStopTime(Self.now)
+    }
     contents.lastEnd = reason
-    contents.lastEndTime = (Date().timeIntervalSince1970 * 1000).rounded()
+    contents.lastEndTime = Self.now
     contents.active = nil
     ResumeRegion.remove()
     save()
   }
 
+  /// Records that the tracking was stopped, if it was set up.
+  func recordStop() {
+    if contents.active != nil {
+      recordEnd("stopped")
+    } else if unreadable && !activeSet {
+      // Known once the file can be read.
+      setStopTime(Self.now)
+      ResumeRegion.remove()
+    } else {
+      return
+    }
+    // Also those that an earlier process started, when nothing runs in this
+    // one that ends them.
+    CLLocationManager().stopMonitoringSignificantLocationChanges()
+  }
+
+  private static var now: Double { (Date().timeIntervalSince1970 * 1000).rounded() }
+
   func setHandles(dispatcher: Int64, handler: Int64) {
+    if unreadable { handlesSet = true }
     contents.dispatcher = dispatcher
     contents.handler = handler
     save()
   }
 
   private func save() {
-    guard let url, let data = try? JSONEncoder().encode(contents) else { return }
+    // Not before the file has been read: `load` writes it then.
+    guard !unreadable, let url, let data = try? JSONEncoder().encode(contents) else { return }
     try? FileManager.default.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     // Readable after the first unlock, also when iOS starts the app in the
     // background with the device locked.
-    try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    do {
+      try data.write(
+        to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      // In the file now, also what came after it.
+      setStopTime(nil)
+    } catch {}
   }
 }
 
@@ -143,7 +259,7 @@ final class Tracker: NSObject, CLLocationManagerDelegate {
     let filter = config.filterFields
     for location in locations
     where location.horizontalAccuracy >= 0 && CLLocationCoordinate2DIsValid(location.coordinate) {
-      var fields = encode(location)
+      guard var fields = encode(location) else { continue }
       // Applied in Dart before the handler, which measures the age from the
       // time the position arrived, however long it waits.
       if let filter {
@@ -204,24 +320,30 @@ final class Tracker: NSObject, CLLocationManagerDelegate {
   }
 }
 
-/// A location as the fields of a Dart event (see `decodeEvent`).
-func encode(_ location: CLLocation) -> [String: Any] {
+/// A location as the fields of a Dart event (see `decodeEvent`), or nil if
+/// its coordinates, accuracy or time are not finite numbers. Other values
+/// that are not are left out, as JSON has no such numbers.
+func encode(_ location: CLLocation) -> [String: Any]? {
   var event: [String: Any] = [
     "lat": location.coordinate.latitude,
     "lng": location.coordinate.longitude,
     "acc": location.horizontalAccuracy,
     "time": (location.timestamp.timeIntervalSince1970 * 1000).rounded(),
   ]
-  if location.verticalAccuracy >= 0 {
-    event["alt"] = location.ellipsoidalAltitude
-    event["altAcc"] = location.verticalAccuracy
-    event["msl"] = location.altitude
-    event["mslAcc"] = location.verticalAccuracy
+  guard event.values.allSatisfy({ ($0 as? Double)?.isFinite ?? false }) else { return nil }
+  func put(_ name: String, _ value: Double) {
+    if value.isFinite { event[name] = value }
   }
-  if location.speed >= 0 { event["speed"] = location.speed }
-  if location.speedAccuracy >= 0 { event["speedAcc"] = location.speedAccuracy }
-  if location.course >= 0 { event["heading"] = location.course }
-  if location.courseAccuracy >= 0 { event["headingAcc"] = location.courseAccuracy }
+  if location.verticalAccuracy >= 0 {
+    put("alt", location.ellipsoidalAltitude)
+    put("altAcc", location.verticalAccuracy)
+    put("msl", location.altitude)
+    put("mslAcc", location.verticalAccuracy)
+  }
+  if location.speed >= 0 { put("speed", location.speed) }
+  if location.speedAccuracy >= 0 { put("speedAcc", location.speedAccuracy) }
+  if location.course >= 0 { put("heading", location.course) }
+  if location.courseAccuracy >= 0 { put("headingAcc", location.courseAccuracy) }
   if let info = location.sourceInformation {
     event["mock"] = info.isSimulatedBySoftware
     event["accessory"] = info.isProducedByAccessory
@@ -250,11 +372,40 @@ final class Delivery {
 
   private struct Event {
     let seq: Int64
-    let json: String
-    let fields: [String: Any]
+    /// The position without its seq, as kept in the file, with `attempts`
+    /// once the handler has failed for it.
+    private(set) var fields: [String: Any]
     /// Whether it was read from the device, or came while `persist` was set:
     /// it stays on the device until handled, whatever `persist` says now.
     let kept: Bool
+    /// What a receiver gets: `fields` with the seq.
+    private(set) var json = ""
+
+    init?(seq: Int64, fields: [String: Any], kept: Bool) {
+      self.seq = seq
+      self.fields = fields
+      self.kept = kept
+      guard let json = encoded() else { return nil }
+      self.json = json
+    }
+
+    mutating func setAttempts(_ attempts: Int) {
+      fields["attempts"] = attempts
+      if let json = encoded() { self.json = json }
+    }
+
+    /// With `attempts` if the event is kept: Dart tries those again.
+    private func encoded() -> String? {
+      var event = fields
+      event["seq"] = seq
+      event["attempts"] = kept ? fields["attempts"] as? Int ?? 0 : nil
+      // JSONSerialization raises an Objective-C exception (which Swift cannot
+      // catch) for values it cannot encode, so check first.
+      guard JSONSerialization.isValidJSONObject(event),
+        let data = try? JSONSerialization.data(withJSONObject: event)
+      else { return nil }
+      return String(data: data, encoding: .utf8)
+    }
   }
 
   private var queue: [Event] = []
@@ -269,6 +420,9 @@ final class Delivery {
   /// The events sent to the current receiver and not acknowledged yet; the
   /// receiver acknowledges each one, also those it drops (or it goes away).
   private var inFlight = Set<Int64>()
+  /// The stored handler that the background isolate did not find: the isolate
+  /// is not started for it again in this process.
+  private var missingHandler: Int64 = 0
 
   /// Whether waiting positions are kept on the device (`PendingBuffer.storage`).
   var persist = false
@@ -292,14 +446,8 @@ final class Delivery {
   }
 
   private func event(_ fields: [String: Any], kept: Bool) -> Event? {
-    var event = fields
-    let seq = nextSeq
-    nextSeq += 1
-    event["seq"] = seq
-    guard let data = try? JSONSerialization.data(withJSONObject: event),
-      let json = String(data: data, encoding: .utf8)
-    else { return nil }
-    return Event(seq: seq, json: json, fields: fields, kept: kept)
+    defer { nextSeq += 1 }
+    return Event(seq: nextSeq, fields: fields, kept: kept)
   }
 
   private func trim() {
@@ -338,6 +486,11 @@ final class Delivery {
 
   /// Forgets the waiting positions, also those on the device.
   func clear() {
+    // The receiver does not try the events it has again; it acknowledges them
+    // still.
+    if !inFlight.isEmpty, let receiver = receivers.first(where: { $0.id == current }) {
+      receiver.port.send(#"{"type":"stopped","seq":\#(nextSeq - 1)}"#)
+    }
     queue.removeAll()
     loaded = true
     if let file { writer.async { Self.remove(file) } }
@@ -438,6 +591,27 @@ final class Delivery {
     stopEngineIfDone()
   }
 
+  /// The handler has failed [attempts] times for the event [seq]; the
+  /// receiver tries it again and acknowledges it later.
+  func failed(_ seq: Int64, attempts: Int) {
+    guard let index = queue.firstIndex(where: { $0.seq == seq }) else { return }
+    queue[index].setAttempts(attempts)
+    scheduleSave()
+  }
+
+  /// The background isolate, [id], did not find the stored handler [handler]:
+  /// it ends, and the waiting events stay for an app isolate, or for a
+  /// background isolate once another handler is stored.
+  func handlerMissing(_ id: Int, handler: Int64) {
+    guard receivers.contains(where: { $0.id == id && $0.headless }) else { return }
+    missingHandler = handler
+    receivers.removeAll { $0.id == id }
+    if current == id { receiverGone() }
+    engineStarted = false
+    DispatchQueue.main.async { WhereaboutsTrackingAlwaysBridge.stopBackground?() }
+    flush()
+  }
+
   /// The tracking stopped: the background isolate ends once it has handled
   /// what is left.
   func trackingEnded() {
@@ -467,7 +641,9 @@ final class Delivery {
   }
 
   private func startEngine() {
-    guard !engineStarted, Store.shared.dispatcher != 0 else { return }
+    guard !engineStarted, Store.shared.dispatcher != 0,
+      missingHandler == 0 || missingHandler != Store.shared.handler
+    else { return }
     engineStarted = true
     let dispatcher = Store.shared.dispatcher
     DispatchQueue.main.async {

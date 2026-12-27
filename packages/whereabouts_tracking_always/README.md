@@ -231,12 +231,40 @@ ended.
 The positions that come after the app has ended wait for the handler in
 memory by default (`PendingBuffer.memory`): nothing is written to the
 device, and those not yet handled are lost if the system ends the app
-again. With `pending: PendingBuffer.storage`, they are also kept on the
-device until handled, and reach the handler after the next start:
+again. One for which the handler fails (it throws, or runs for more than 25
+seconds) is not handled again. With `pending: PendingBuffer.storage`, they
+are also kept on the device until handled, and reach the handler after the
+next start:
 
 ```dart
 const always = AlwaysSettings(pending: PendingBuffer.storage);
 ```
+
+The handler then gets a position for which it fails again, 1 second later
+and once more 5 seconds after that. The ones behind it wait, so the order
+stays. After three failures, counted also across starts of the app, the
+position is dropped. Each failure is reported to `FlutterError.onError`, and
+the third report says that the position was dropped. This covers a database
+that cannot be opened for a moment, not a longer outage: while the handler
+goes on failing, the positions are lost one by one, each after its three
+failures. Store them on the device in the handler, and upload them from
+there. `TrackingAlways.stop()` ends the attempts.
+
+The events that a running watch sends to the handler are not kept on the
+device, and it gets them once. They too wait behind a position that is
+handled again, and are lost if the app ends meanwhile.
+
+The handler can get a position twice, also in memory, when its isolate ends
+before it is done, for example when the app is closed. With
+`PendingBuffer.storage`, also when it stored the position but failed after
+that, or when the app ended before it was done; and a handler that needs more
+than 25 seconds is not stopped, but gets the same position again meanwhile,
+up to three times, also when it succeeds in the end. Store a position only if
+none with its `timestamp` is stored yet.
+
+When an update of the app renames or moves the handler, the background
+isolate does not find it any more. The positions then wait, in memory or
+also on the device, until the app calls `setBackgroundHandler` again.
 
 After the app has ended, the positions go to an app isolate that has set a
 handler, else to a background isolate that the package starts for them.
@@ -379,6 +407,9 @@ The limits of whereabouts_tracking apply, and these:
 
 - iOS starts the app again after the system has ended it; after the user
   has swiped it away, iOS may not start it again until the user opens it.
+- After the device restarts, the tracking goes on once the device has been
+  unlocked for the first time and the app runs: the stored settings cannot
+  be read before.
 - iOS starts the app again only while Background App Refresh is on, for
   the app and for the device. Low Power Mode turns it off.
 - The package monitors one region (150 m around the last position) to start

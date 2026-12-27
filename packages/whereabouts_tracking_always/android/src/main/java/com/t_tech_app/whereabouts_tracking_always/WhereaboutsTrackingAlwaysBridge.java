@@ -73,7 +73,10 @@ public final class WhereaboutsTrackingAlwaysBridge {
   /** Receives the events of the tracking after the app has ended. */
   @Keep
   public interface EventListener {
-    /** {@code json}: a JSON object with {@code seq} and the position. */
+    /**
+     * {@code json}: a JSON object with {@code seq} and the position, or one of
+     * the {@code type} {@code stopped} after {@link #stopAll}.
+     */
     void onEvent(@NonNull String json);
   }
 
@@ -337,6 +340,22 @@ public final class WhereaboutsTrackingAlwaysBridge {
   /** Marks the event {@code seq} as handled. */
   public static void acknowledge(long seq) {
     MAIN.post(() -> Delivery.acknowledge(seq));
+  }
+
+  /**
+   * Records that the handler has failed {@code attempts} times for the event
+   * {@code seq}, which it gets again.
+   */
+  public static void failed(long seq, int attempts) {
+    MAIN.post(() -> Delivery.failed(seq, attempts));
+  }
+
+  /**
+   * Ends the background isolate, {@code receiver}, which did not find the
+   * stored handler {@code handler}; its unacknowledged events wait.
+   */
+  public static void handlerMissing(long receiver, long handler) {
+    MAIN.post(() -> Delivery.handlerMissing(receiver, handler));
   }
 
   static void onEngineGone(long engine) {

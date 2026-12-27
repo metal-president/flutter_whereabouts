@@ -196,6 +196,16 @@ final class _AndroidReceiverBridge implements ReceiverBridge {
       android.WhereaboutsTrackingAlwaysBridge.acknowledge(seq);
 
   @override
+  void failed(int seq, int attempts) =>
+      android.WhereaboutsTrackingAlwaysBridge.failed(seq, attempts);
+
+  @override
+  void handlerMissing(int receiver, int handle) {
+    android.WhereaboutsTrackingAlwaysBridge.handlerMissing(receiver, handle);
+    _listeners.remove(receiver)?.release();
+  }
+
+  @override
   void stopAll() => android.WhereaboutsTrackingAlwaysBridge.stopAll();
 
   @override

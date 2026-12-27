@@ -171,6 +171,19 @@ final class _IosReceiverBridge implements ReceiverBridge {
       ios.WhereaboutsTrackingAlwaysBridge.acknowledge(seq);
 
   @override
+  void failed(int seq, int attempts) =>
+      ios.WhereaboutsTrackingAlwaysBridge.failed(seq, attempts: attempts);
+
+  @override
+  void handlerMissing(int receiver, int handle) {
+    ios.WhereaboutsTrackingAlwaysBridge.handlerMissing(
+      receiver,
+      handler: handle,
+    );
+    _receivers.remove(receiver)?.close();
+  }
+
+  @override
   void stopAll() => ios.WhereaboutsTrackingAlwaysBridge.stopAll();
 
   @override

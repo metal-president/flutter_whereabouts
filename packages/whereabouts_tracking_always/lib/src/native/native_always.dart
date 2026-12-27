@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
-import 'dart:ui' show CallbackHandle, PluginUtilities;
+import 'dart:ui' show PluginUtilities;
 
 import 'package:flutter/foundation.dart';
 import 'package:whereabouts/internal.dart';
@@ -10,6 +10,7 @@ import 'package:whereabouts/whereabouts.dart';
 
 import '../end.dart';
 import '../platform.dart';
+import 'callback_lookup.dart';
 import 'dispatcher.dart';
 
 /// What the Swift and Java bridges offer for the tracking that goes on after
@@ -38,6 +39,16 @@ abstract interface class ReceiverBridge {
   /// Marks the event [seq] as handled: the bridge forgets it.
   void acknowledge(int seq);
 
+  /// Records that the handler has failed [attempts] times for the event
+  /// [seq], which it gets again: the count stays with the event, on the
+  /// device and for another receiver.
+  void failed(int seq, int attempts);
+
+  /// Stops sending events to [receiver], the background isolate, and ends
+  /// it: the stored handler [handle] was not found. The events it has not
+  /// acknowledged wait for an app isolate or another handler.
+  void handlerMissing(int receiver, int handle);
+
   /// Ends every session and the tracking after the app has ended.
   void stopAll();
 
@@ -58,6 +69,10 @@ abstract interface class ReceiverBridge {
 /// a time, in order. The events of a watch that runs in this
 /// isolate go through [handle] too.
 ///
+/// An event that is kept on the device (`PendingBuffer.storage`) is
+/// acknowledged once the handler has handled it, or has failed
+/// [maxAttempts] times; the events behind it wait meanwhile.
+///
 /// The positions of the tracking after the app has ended carry the
 /// `WatchSettings.filter` of their watch: those it drops are acknowledged
 /// without running the handler. The filter keeps its state (the last
@@ -74,11 +89,21 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
   @protected
   ReceiverBridge get receiverBridge;
 
-  /// How long a handler may run before the event is acknowledged anyway.
+  /// How long a handler may run before the event counts as failed.
   static const handlerTimeout = Duration(seconds: 25);
 
+  /// How many times the handler gets an event that is kept on the device
+  /// before it is dropped.
+  static const maxAttempts = 3;
+
+  /// How long to wait after the first and the second failure. Short: the
+  /// events behind wait too, and iOS may suspend the app soon.
+  static const _retryDelays = [Duration(seconds: 1), Duration(seconds: 5)];
+
   /// How many events may wait for the handler; beyond it, the oldest are
-  /// dropped (a handler slower than the positions come).
+  /// dropped (a handler slower than the positions come). Those kept on the
+  /// device count apart: others do not push them out, as they are deleted
+  /// there when dropped.
   static const maxPending = 1000;
 
   TrackingHandler? _handler;
@@ -86,6 +111,26 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
   int? _receiver;
   final _jobs = ListQueue<_Job>();
   bool _draining = false;
+
+  /// The highest `seq` received.
+  int _lastSeq = 0;
+
+  /// The highest `seq` received when the tracking was last stopped: the
+  /// handler does not get these events again.
+  int _stoppedSeq = 0;
+
+  /// The handle that [_storedHandler] looked up last, 0 for none.
+  int _lookedUp = 0;
+
+  /// What that handle was found to be.
+  TrackingHandler? _found;
+
+  /// The handle of the stored handler that was not found, which has been
+  /// reported: it is not looked up again.
+  int? _missingReported;
+
+  /// Completes to end the wait for the next attempt early.
+  Completer<void>? _retryWait;
 
   /// The filter of the positions of the tracking after the app has ended.
   var _filterState = PositionFilterState();
@@ -121,7 +166,21 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
   }
 
   @override
-  Future<void> stop() async => receiverBridge.stopAll();
+  Future<void> stop() async {
+    receiverBridge.stopAll();
+    _stopRetries(_lastSeq);
+  }
+
+  /// The events up to [seq] are not handled again: the tracking was stopped.
+  void _stopRetries(int seq) {
+    _stoppedSeq = max(_stoppedSeq, seq);
+    _endRetryWait();
+  }
+
+  void _endRetryWait() {
+    final wait = _retryWait;
+    if (wait != null && !wait.isCompleted) wait.complete();
+  }
 
   @override
   Future<bool> isRunning() async => receiverBridge.isRunning();
@@ -149,12 +208,20 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
     } else if (!wanted && receiver != null) {
       _receiver = null;
       receiverBridge.stopReceiving(receiver);
+      _endRetryWait();
     }
   }
 
   void _onEvent(String json) {
     final receiver = _receiver;
-    final (:seq, :event, :filter, :received) = decodeEvent(json);
+    final (:seq, :event, :filter, :received, :attempts, :stopped) = decodeEvent(
+      json,
+    );
+    if (stopped) {
+      _stopRetries(seq ?? _lastSeq);
+      return;
+    }
+    if (seq != null) _lastSeq = max(_lastSeq, seq);
     void acknowledge() {
       if (seq != null && receiver != null && _receiver == receiver) {
         receiverBridge.acknowledge(seq);
@@ -177,13 +244,32 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
 
     _enqueue(
       () async {
+        final handler = event == null ? null : await _currentHandler();
         // Stopped meanwhile: the bridge sends the event elsewhere.
         if (_receiver != receiver || receiver == null) return;
-        if (event != null) await _runHandler(event);
+        if (event != null) {
+          if (handler == null) {
+            _handlerMissing(receiver);
+            return;
+          }
+          if (seq != null && attempts != null) {
+            final isDone = await _runHandlerKept(
+              handler,
+              event,
+              receiver,
+              seq,
+              attempts,
+            );
+            if (!isDone) return;
+          } else {
+            await _runHandler(handler, event);
+          }
+        }
         acknowledge();
       },
       // Dropped behind a slow handler: the bridge forgets it too.
       onDropped: acknowledge,
+      kept: attempts != null,
     );
   }
 
@@ -195,7 +281,8 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
     final done = Completer<void>();
     _enqueue(() async {
       try {
-        await _runHandler(event);
+        final handler = await _currentHandler();
+        if (handler != null) await _runHandler(handler, event);
       } finally {
         done.complete();
       }
@@ -203,11 +290,22 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
     return done.future;
   }
 
-  /// Queues [run]; [onDropped] is called instead if it is dropped.
-  void _enqueue(Future<void> Function() run, {void Function()? onDropped}) {
-    _jobs.add((run: run, onDropped: onDropped));
-    while (_jobs.length > maxPending) {
-      _jobs.removeFirst().onDropped?.call();
+  /// Queues [run]; [onDropped] is called instead if it is dropped. [kept]
+  /// tells whether the event is kept on the device.
+  void _enqueue(
+    Future<void> Function() run, {
+    void Function()? onDropped,
+    bool kept = false,
+  }) {
+    final job = (run: run, onDropped: onDropped, kept: kept);
+    _jobs.add(job);
+    if (_jobs.length > maxPending) {
+      final alike = _jobs.where((other) => other.kept == kept);
+      if (alike.length > maxPending) {
+        final oldest = alike.first;
+        _jobs.remove(oldest);
+        oldest.onDropped?.call();
+      }
     }
     if (!_draining) unawaited(_drain());
   }
@@ -226,15 +324,81 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
     _draining = false;
   }
 
-  Future<void> _runHandler(LocationEvent event) async {
-    final handler = _handler ?? _storedHandler();
-    if (handler == null) return;
+  // The reports are without the event: apps may send them off the device.
+
+  Future<void> _runHandler(TrackingHandler handler, LocationEvent event) async {
     try {
       await Future.sync(() => handler(event)).timeout(handlerTimeout);
     } catch (error, stack) {
-      // Without the event: apps may send the report off the device.
       _report(error, stack, 'while handling a location event');
     }
+  }
+
+  /// Runs the handler for [event], which is kept on the device and for which
+  /// it has failed [failures] times before, until it succeeds or has failed
+  /// [maxAttempts] times. Returns whether the event is done; if not, it goes
+  /// to another receiver.
+  Future<bool> _runHandlerKept(
+    TrackingHandler handler,
+    LocationEvent event,
+    int receiver,
+    int seq,
+    int failures,
+  ) async {
+    // Completes with any attempt, also one that goes on after its time was
+    // over: the event is done then.
+    final success = Completer<void>();
+    while (true) {
+      final attempt = Future.sync(() => handler(event)).then((_) {
+        if (!success.isCompleted) success.complete();
+      });
+      try {
+        await attempt.timeout(handlerTimeout);
+        return true;
+      } catch (error, stack) {
+        // An earlier attempt has completed meanwhile. This one was waited for
+        // still, as the handler gets one event at a time.
+        if (success.isCompleted) return true;
+        failures++;
+        final dropped = failures >= maxAttempts;
+        _report(
+          error,
+          stack,
+          dropped
+              ? 'while handling a location event, dropped after $failures '
+                    'failed attempts'
+              : 'while handling a location event',
+        );
+        if (dropped) return true;
+      }
+      if (_receiver == receiver && seq > _stoppedSeq) {
+        receiverBridge.failed(seq, failures);
+        final wait = _retryWait = Completer<void>();
+        final timer = Timer(_retryDelays[failures - 1], _endRetryWait);
+        await Future.any([success.future, wait.future]);
+        timer.cancel();
+        _retryWait = null;
+        if (success.isCompleted) return true;
+      }
+      // The app may have set another handler meanwhile, or cleared it.
+      final next = await _currentHandler();
+      // Another receiver gets it.
+      if (_receiver != receiver) return false;
+      if (seq <= _stoppedSeq || success.isCompleted) return true;
+      if (next == null) {
+        _handlerMissing(receiver);
+        return false;
+      }
+      handler = next;
+    }
+  }
+
+  /// The background isolate has no handler: it was not found, or cleared.
+  /// The events wait until the app sets one.
+  void _handlerMissing(int receiver) {
+    _receiver = null;
+    // Not the one stored now, which the app may have set meanwhile.
+    receiverBridge.handlerMissing(receiver, _lookedUp);
   }
 
   void _report(Object error, StackTrace stack, String context) {
@@ -254,13 +418,32 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
     }
   }
 
-  TrackingHandler? _storedHandler() {
+  /// The handler set in this isolate, else the stored one; null if there is
+  /// none, or it is not found.
+  Future<TrackingHandler?> _currentHandler() async =>
+      _handler ?? await _storedHandler() ?? _handler;
+
+  /// The stored handler, or null if there is none, or it is not found: in an
+  /// update of the app, it was renamed or moved.
+  Future<TrackingHandler?> _storedHandler() async {
     final raw = receiverBridge.handlerHandle();
-    if (raw == 0) return null;
-    final function = PluginUtilities.getCallbackFromHandle(
-      CallbackHandle.fromRawHandle(raw),
+    if (raw == _lookedUp && _found != null) return _found;
+    _lookedUp = raw;
+    _found = null;
+    if (raw == 0 || raw == _missingReported) return null;
+    final function = await lookUpCallback(raw);
+    if (function is TrackingHandler) return _found = function;
+    _missingReported = raw;
+    _report(
+      StateError(
+        'The handler of TrackingAlways.setBackgroundHandler was not found: '
+        'was it renamed or moved in an update of the app? Its events wait '
+        'until the app calls setBackgroundHandler again.',
+      ),
+      StackTrace.current,
+      'while looking for the handler of the location events',
     );
-    return function is TrackingHandler ? function : null;
+    return null;
   }
 }
 
@@ -273,34 +456,55 @@ abstract base class NativeTrackingAlways extends TrackingAlwaysPlatform {
 /// set, with `received`: when the position arrived on the device
 /// (milliseconds since 1970). A position with values out of range has a null
 /// event; it is still acknowledged.
+///
+/// An event that is kept on the device has `attempts`: how many times the
+/// handler has failed for it. `type` can also be `stopped`: not an event,
+/// but the tracking was stopped after the event `seq`.
 @visibleForTesting
-({int? seq, LocationEvent? event, PositionFilter? filter, DateTime? received})
-decodeEvent(String json) {
-  const none = (seq: null, event: null, filter: null, received: null);
+BridgeMessage decodeEvent(String json) {
+  BridgeMessage message({
+    int? seq,
+    LocationEvent? event,
+    PositionFilter? filter,
+    DateTime? received,
+    int? attempts,
+    bool stopped = false,
+  }) => (
+    seq: seq,
+    event: event,
+    filter: filter,
+    received: received,
+    attempts: attempts,
+    stopped: stopped,
+  );
   final Object? parsed;
   try {
     parsed = jsonDecode(json);
   } on FormatException {
-    return none;
+    return message();
   }
-  if (parsed is! Map<String, Object?>) return none;
+  if (parsed is! Map<String, Object?>) return message();
   final decoded = parsed;
   final seqValue = decoded['seq'];
   final seq = seqValue is num ? seqValue.toInt() : null;
+  final attempts = switch (decoded['attempts']) {
+    final int attempts => max(attempts, 0),
+    _ => null,
+  };
   switch (decoded['type']) {
+    case 'stopped':
+      return message(seq: seq, stopped: true);
     case 'serviceDisabled':
-      return (
+      return message(
         seq: seq,
         event: const ServiceDisabled(),
-        filter: null,
-        received: null,
+        attempts: attempts,
       );
     case 'serviceEnabled':
-      return (
+      return message(
         seq: seq,
         event: const ServiceEnabled(),
-        filter: null,
-        received: null,
+        attempts: attempts,
       );
   }
   double? number(String key) {
@@ -319,13 +523,13 @@ decodeEvent(String json) {
       latitude.abs() > 90 ||
       longitude.abs() > 180 ||
       accuracy < 0) {
-    return (seq: seq, event: null, filter: null, received: null);
+    return message(seq: seq);
   }
   final DateTime timestamp;
   try {
     timestamp = DateTime.fromMillisecondsSinceEpoch(time.round(), isUtc: true);
   } on RangeError {
-    return (seq: seq, event: null, filter: null, received: null);
+    return message(seq: seq);
   }
   final position = Position(
     latitude: latitude,
@@ -363,8 +567,9 @@ decodeEvent(String json) {
       received = null;
     }
   }
-  return (
+  return message(
     seq: seq,
+    attempts: attempts,
     event: PositionUpdate(position),
     filter: _decodeFilter(decoded['filter']),
     received: received,
@@ -414,4 +619,18 @@ TrackingEnd? decodeEnd(String? json) {
   );
 }
 
-typedef _Job = ({Future<void> Function() run, void Function()? onDropped});
+/// What [decodeEvent] reads from a message of the bridges.
+typedef BridgeMessage = ({
+  int? seq,
+  LocationEvent? event,
+  PositionFilter? filter,
+  DateTime? received,
+  int? attempts,
+  bool stopped,
+});
+
+typedef _Job = ({
+  Future<void> Function() run,
+  void Function()? onDropped,
+  bool kept,
+});
