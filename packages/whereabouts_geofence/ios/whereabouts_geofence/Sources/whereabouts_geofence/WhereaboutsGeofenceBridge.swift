@@ -440,6 +440,11 @@ enum Rotation {
   }
 }
 
+/// Asks for one position with an accuracy and a timeout, or nil.
+typealias PositionRequest = (
+  _ accuracy: CLLocationAccuracy, _ timeout: TimeInterval, _ done: @escaping (CLLocation?) -> Void
+) -> Void
+
 /// One fresh position from `requestLocation()`, or nil after [timeout].
 /// Used on `GeofenceThread`.
 final class OneShot: NSObject, CLLocationManagerDelegate {
@@ -449,7 +454,7 @@ final class OneShot: NSObject, CLLocationManagerDelegate {
   private static var running: [OneShot] = []
 
   static func request(
-    accuracy: CLLocationAccuracy, timeout: TimeInterval, _ done: @escaping (CLLocation?) -> Void
+    _ accuracy: CLLocationAccuracy, _ timeout: TimeInterval, _ done: @escaping (CLLocation?) -> Void
   ) {
     let shot = OneShot()
     shot.done = done
@@ -513,8 +518,8 @@ struct EarlyCrossing {
   let id: String?
   let isEntry: Bool
   let time: Date
-  /// The last position Core Location knew then.
-  let location: CLLocation?
+  /// The last position Core Location knew when iOS last reported it.
+  var location: CLLocation?
 }
 
 /// The state kept across launches, in a JSON file in Application Support:
@@ -556,7 +561,10 @@ final class GeofenceStore {
     return seq
   }
 
-  private let url: URL? = {
+  private let url: URL?
+
+  /// Where the state is kept; tests use another file.
+  static let defaultUrl: URL? = {
     guard
       let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
         .first
@@ -565,7 +573,10 @@ final class GeofenceStore {
       .appendingPathComponent("state.json")
   }()
 
-  init() { load() }
+  init(url: URL? = GeofenceStore.defaultUrl) {
+    self.url = url
+    load()
+  }
 
   private func load() {
     guard let url else { return }
@@ -724,7 +735,11 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   /// to report an exit.
   static let atOnce: TimeInterval = 5 * 60
 
-  private let store = GeofenceStore()
+  private let store: GeofenceStore
+  /// Core Location and the clock; tests use their own.
+  private let makeManager: () -> CLLocationManager
+  private let clock: () -> Date
+  private let requestPosition: PositionRequest
   private var manager: CLLocationManager?
   /// The geofences this package has iOS monitor, by id.
   private var monitored: Set<String> = []
@@ -775,12 +790,24 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
 
   var handlerHandle: Int64 { store.handler }
 
+  init(
+    store: GeofenceStore = GeofenceStore(),
+    makeManager: @escaping () -> CLLocationManager = { CLLocationManager() },
+    clock: @escaping () -> Date = { Date() },
+    requestPosition: @escaping PositionRequest = OneShot.request
+  ) {
+    self.store = store
+    self.makeManager = makeManager
+    self.clock = clock
+    self.requestPosition = requestPosition
+  }
+
   /// Creates the location manager on first use, stops the regions of
   /// geofences no longer stored, and brings the rest in line.
   @discardableResult
   private func ensureManager() -> CLLocationManager {
     if let manager { return manager }
-    let manager = CLLocationManager()
+    let manager = makeManager()
     self.manager = manager
     manager.delegate = self
     for region in manager.monitoredRegions {
@@ -958,7 +985,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     if nearest && boundary == nil && all.count > available && position == nil {
       // Without a position, the first geofences are monitored until one
       // comes.
-      OneShot.request(accuracy: kCLLocationAccuracyHundredMeters, timeout: 30) { [weak self] p in
+      requestPosition(kCLLocationAccuracyHundredMeters, 30) { [weak self] p in
         if let p { self?.sync(position: p, fresh: [], quiet: false) }
       }
     }
@@ -1000,8 +1027,9 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     return isWithin(60, of: last.time)
   }
 
-  private func isWithin(_ seconds: TimeInterval, of time: Date) -> Bool {
-    (0..<seconds).contains(Date().timeIntervalSince(time))
+  private func isWithin(_ seconds: TimeInterval, of time: Date?) -> Bool {
+    guard let time else { return false }
+    return (0..<seconds).contains(now.timeIntervalSince(time))
   }
 
   /// The exit of [spec] is held back now: the region of `GeofenceSpec.watch`
@@ -1024,7 +1052,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
       }
       radius += GeofenceService.wider
     }
-    heldLast[spec.id] = (Date(), radius, false)
+    heldLast[spec.id] = (now, radius, false)
     stopWatch(spec.id)
   }
 
@@ -1100,10 +1128,19 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     let id = ourId(region) ?? watchedId(region)
     let isBoundary = region.identifier == Rotation.boundaryId
     guard id != nil || isBoundary else { return false }
-    if store.early.count >= GeofenceStore.maxEvents { store.early.removeFirst() }
-    store.early.append(
-      EarlyCrossing(
-        region: region, id: id, isEntry: isEntry, time: Date(), location: manager?.location))
+    let turned = store.early.lastIndex { $0.id == id && $0.isEntry != isEntry } ?? -1
+    if let last = store.early.lastIndex(where: { $0.region.identifier == region.identifier }),
+      last > turned, isWithin(GeofenceService.twice, of: store.early[last].time)
+    {
+      // iOS may report the same one twice in a row: the second time perhaps
+      // with a better position.
+      store.early[last].location = manager?.location ?? store.early[last].location
+    } else {
+      if store.early.count >= GeofenceStore.maxEvents { store.early.removeFirst() }
+      store.early.append(
+        EarlyCrossing(
+          region: region, id: id, isEntry: isEntry, time: now, location: manager?.location))
+    }
     store.retryLoad()
     loadedLate()
     // Among those that the app has added since.
@@ -1112,7 +1149,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   }
 
   /// The time and the last known position, of what is handled now.
-  private var now: Date { replayed?.time ?? Date() }
+  private var now: Date { replayed?.time ?? clock() }
   private var lastLocation: CLLocation? {
     if let replayed { return replayed.location }
     return manager?.location
@@ -1612,7 +1649,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   /// new position.
   private func leftBoundary() {
     let time = BackgroundTime()
-    OneShot.request(accuracy: kCLLocationAccuracyHundredMeters, timeout: 15) { [weak self] p in
+    requestPosition(kCLLocationAccuracyHundredMeters, 15) { [weak self] p in
       guard let self else { return }
       self.sync(position: p ?? self.manager?.location, fresh: [], quiet: false)
       time.end()
@@ -1637,7 +1674,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     let number = lastCheck
     exitChecks[spec.id] = (number, spec.generation, early ?? replayed)
     let time = BackgroundTime()
-    OneShot.request(accuracy: kCLLocationAccuracyBest, timeout: spec.checkTimeout) {
+    requestPosition(kCLLocationAccuracyBest, spec.checkTimeout) {
       [weak self] fix in
       guard let self else { return }
       guard let check = self.exitChecks[spec.id], check.number == number else {
@@ -1873,10 +1910,10 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     let wantsExit = pendingExit.remove(id) != nil
     if wantsEnter || wantsExit { forgetStartedAgain(id) }
     if state == .inside, wantsEnter, store.geofences[id]?.enter == true {
-      initialEnter[id] = Date()
+      initialEnter[id] = now
       record(id, "enter")
     } else if state == .outside, wantsExit || !store.unreadable && leftUnnoticed(id) {
-      store.geofences[id]?.exitFromState = Date().timeIntervalSince1970
+      store.geofences[id]?.exitFromState = now.timeIntervalSince1970
       left(region)
     }
   }
