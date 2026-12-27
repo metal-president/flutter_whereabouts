@@ -188,6 +188,173 @@ void main() {
     await recorder.subscription.cancel();
   });
 
+  group('several watches with allEvents', () {
+    final p1 = PositionUpdate(_position(35.1));
+    final p2 = PositionUpdate(_position(35.2));
+    final p3 = PositionUpdate(_position(35.3));
+
+    setUp(() => TrackingAlways.setBackgroundHandler(_handler));
+
+    Future<_Recorder> start([
+      AlwaysSettings always = const AlwaysSettings(),
+    ]) async {
+      final recorder = _Recorder(
+        TrackingAlways.watch(
+          const WatchSettings(),
+          const TrackingSettings(),
+          always,
+        ),
+      );
+      await pumpEventQueue();
+      return recorder;
+    }
+
+    Future<void> emit(LocationEvent event) async {
+      location.emit(event);
+      await pumpEventQueue();
+    }
+
+    test('the handler gets each event once, every stream all', () async {
+      final a = _Recorder(TrackingAlways.watch());
+      final b = _Recorder(TrackingAlways.watch());
+      await pumpEventQueue();
+      await emit(p1);
+      await emit(const ServiceDisabled());
+      await emit(const ServiceEnabled());
+      await emit(p2);
+      final events = [p1, const ServiceDisabled(), const ServiceEnabled(), p2];
+      expect(_handled, events);
+      expect(a.events, events);
+      expect(b.events, events);
+      await a.subscription.cancel();
+      await b.subscription.cancel();
+    });
+
+    test('when the newest ends, the one before it goes on', () async {
+      final a = await start();
+      final b = await start();
+      final c = await start();
+      await emit(p1);
+      await c.subscription.cancel();
+      await emit(p2);
+      await b.subscription.cancel();
+      await emit(p3);
+      expect(_handled, [p1, p2, p3]);
+      await a.subscription.cancel();
+    });
+
+    test('an event right after the newest is cancelled is handled', () async {
+      final a = await start();
+      final b = await start();
+      await emit(p1);
+      final cancelled = b.subscription.cancel();
+      // As a platform event: after the microtasks of the cancel.
+      await Future<void>.delayed(Duration.zero);
+      location.emit(p2);
+      await cancelled;
+      await pumpEventQueue();
+      expect(_handled, [p1, p2]);
+      await a.subscription.cancel();
+    });
+
+    test('when an older one ends, the newest goes on', () async {
+      final a = await start();
+      final b = await start();
+      await emit(p1);
+      await a.subscription.cancel();
+      await emit(p2);
+      expect(_handled, [p1, p2]);
+      await b.subscription.cancel();
+    });
+
+    test('when the platform ends the newest, the other goes on', () async {
+      final a = await start();
+      final b = await start();
+      await emit(p1);
+      tracking.activeSessions.last.end(const TrackingFailedException('m'));
+      await emit(p2);
+      expect(b.done, isTrue);
+      expect(_handled, [p1, p2]);
+      await a.subscription.cancel();
+    });
+
+    test('a watch with afterAppEnded does not take over', () async {
+      const afterAppEnded = AlwaysSettings(
+        handlerScope: HandlerScope.afterAppEnded,
+      );
+      final a = await start(afterAppEnded);
+      final b = await start();
+      final c = await start(afterAppEnded);
+      await emit(p1);
+      expect(_handled, [p1]);
+      await b.subscription.cancel();
+      await emit(p2);
+      expect(_handled, [p1]);
+      expect(c.events, [p1, p2]);
+      await a.subscription.cancel();
+      await c.subscription.cancel();
+    });
+
+    test('a watch that fails to start does not take over', () async {
+      final a = await start();
+      tracking.setStartError(
+        const TrackingPermissionException(TrackingPermission.always, 'm'),
+      );
+      final b = await start();
+      expect(b.done, isTrue);
+      await emit(p1);
+      expect(_handled, [p1]);
+      await a.subscription.cancel();
+    });
+
+    test('watches that all fail leave nothing behind', () async {
+      final a = await start();
+      final b = await start();
+      location.emitError(const PermissionMissingException());
+      await pumpEventQueue();
+      expect(a.done && b.done, isTrue);
+      final c = await start();
+      await emit(p1);
+      expect(_handled, [p1]);
+      await c.subscription.cancel();
+    });
+
+    test('a watch alone gets what an ended one had', () async {
+      final a = await start();
+      await emit(p1);
+      await a.subscription.cancel();
+      final b = await start();
+      await emit(p1);
+      expect(_handled, [p1, p1]);
+      await b.subscription.cancel();
+    });
+
+    test('after stop, a new watch gets the same position again', () async {
+      final a = await start();
+      final b = await start();
+      await emit(p1);
+      await TrackingAlways.stop();
+      await pumpEventQueue();
+      expect(a.done && b.done, isTrue);
+      final c = await start();
+      await emit(p1);
+      expect(_handled, [p1, p1]);
+      await c.subscription.cancel();
+    });
+
+    test('after the platform ended the only watch, the same', () async {
+      final a = await start();
+      await emit(p1);
+      tracking.activeSessions.last.end(const TrackingFailedException('m'));
+      await pumpEventQueue();
+      expect(a.done, isTrue);
+      final b = await start();
+      await emit(p1);
+      expect(_handled, [p1, p1]);
+      await b.subscription.cancel();
+    });
+  });
+
   test('the notification can change while the watch runs', () async {
     await TrackingAlways.setBackgroundHandler(_handler);
     final watch = TrackingAlways.watch();

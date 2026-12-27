@@ -3,6 +3,7 @@ import 'package:whereabouts_tracking/internal.dart';
 import 'package:whereabouts_tracking/whereabouts_tracking.dart';
 
 import 'end.dart';
+import 'handler_feed.dart';
 import 'platform.dart';
 import 'settings.dart';
 
@@ -41,6 +42,10 @@ abstract final class TrackingAlways {
   ///
   /// With [HandlerScope.allEvents], each event also goes to the handler,
   /// which handles them one at a time; the stream does not wait for it.
+  ///
+  /// Keep one watch for a recording. When several run at once, each stream
+  /// gets the events of its own watch, but the handler gets those of one
+  /// watch only: see [HandlerScope.allEvents].
   ///
   /// Throws an [ArgumentError] if a setting is out of range.
   static TrackingWatch watch([
@@ -81,7 +86,11 @@ abstract final class TrackingAlways {
   /// error) and the tracking that goes on after the app has ended. An event
   /// for which the handler has failed is not handled again. Can be called
   /// from the handler.
-  static Future<void> stop() => TrackingAlwaysRegistry.platform.stop();
+  static Future<void> stop() {
+    final platform = TrackingAlwaysRegistry.platform;
+    HandlerFeed.of(platform).endAll();
+    return platform.stop();
+  }
 
   /// Whether a watch of [TrackingAlways], or tracking after the app has
   /// ended, runs: for example to show that recording goes on after the app

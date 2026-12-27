@@ -5,7 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whereabouts/whereabouts.dart';
 import 'package:whereabouts_tracking/internal.dart';
+import 'package:whereabouts_tracking_always/src/handler_feed.dart';
 import 'package:whereabouts_tracking_always/src/native/native_always.dart';
+import 'package:whereabouts_tracking_always/src/platform.dart';
 import 'package:whereabouts_tracking_always/whereabouts_tracking_always.dart';
 
 final class _Bridge implements ReceiverBridge {
@@ -130,6 +132,16 @@ List<int> get _times => [
   for (final e in _calls)
     (e as PositionUpdate).position.timestamp.millisecondsSinceEpoch,
 ];
+
+/// The position of a watch with the time [milliseconds].
+PositionUpdate _at(int milliseconds) => PositionUpdate(
+  Position(
+    latitude: 35 + milliseconds / 1000,
+    longitude: 139.76,
+    horizontalAccuracy: 5,
+    timestamp: DateTime.fromMillisecondsSinceEpoch(milliseconds, isUtc: true),
+  ),
+);
 
 /// An event of the bridge that is kept on the device, with the time [seq].
 String _kept(int seq, {int attempts = 0}) =>
@@ -420,6 +432,53 @@ void main() {
       expect(_times, [1, 1, 2]);
       expect(bridge.acknowledged, [1, 2]);
       expect('${errors.single.context}', 'while handling a location event');
+    });
+
+    testWidgets('and handled again comes before those of two watches, which '
+        'come once each', (tester) async {
+      final feed = HandlerFeed.of(platform);
+      final first = feed.add();
+      _script.add(_fail);
+      final errors = await _reports(() async {
+        bridge.onEvent!(_kept(1));
+        first.onEvent(_at(2));
+        await tester.pump();
+        // Starts and takes over while the failed one waits.
+        final second = feed.add()
+          ..onEvent(_at(2))
+          ..onEvent(_at(3));
+        first.onEvent(_at(3));
+        second.end();
+        first.onEvent(_at(4));
+        expect(_times, [1]);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+      });
+      expect(_times, [1, 1, 2, 3, 4]);
+      expect(bridge.acknowledged, [1]);
+      expect(errors, hasLength(1));
+    });
+
+    testWidgets('is not handled again after TrackingAlways.stop, and a watch '
+        'started then begins a new record', (tester) async {
+      TrackingAlwaysRegistry.install(platform);
+      addTearDown(TrackingAlwaysRegistry.reset);
+      HandlerFeed.of(platform)
+        ..add()
+        ..add().onEvent(_at(5));
+      await tester.pump();
+      _calls.clear();
+      _script.add(_fail);
+      await _reports(() async {
+        bridge.onEvent!(_kept(1));
+        await tester.pump();
+        await TrackingAlways.stop();
+        // The system gives a new watch the position it determined last.
+        HandlerFeed.of(platform).add().onEvent(_at(5));
+        await tester.pump(const Duration(seconds: 10));
+      });
+      expect(_times, [1, 5]);
+      expect(bridge.acknowledged, [1]);
     });
 
     testWidgets('is dropped after three failures, and the next one handled', (

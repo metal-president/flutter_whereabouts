@@ -143,6 +143,7 @@ import 'package:whereabouts_tracking/whereabouts_tracking.dart';
 StreamSubscription<LocationEvent>? subscription;
 
 void startRecording() {
+  if (subscription != null) return; // Already recording.
   final watch = Tracking.watch(
     const WatchSettings(accuracy: Accuracy.high, distanceFilter: 10),
     const TrackingSettings(
@@ -161,12 +162,22 @@ void startRecording() {
       if (event case PositionUpdate(:final position)) print(position);
     },
     onError: (Object error) => print(error),
+    onDone: () => subscription = null, // Ended: can start again.
   );
 }
 
 // Stops the updates, the foreground service and its notification.
-Future<void> stopRecording() async => subscription?.cancel();
+Future<void> stopRecording() async {
+  final running = subscription;
+  subscription = null;
+  await running?.cancel();
+}
 ```
+
+Keep the subscription, and start only while there is none, as above: each
+watch runs on its own, so a second one delivers the positions a second
+time, and the updates and the notification go on until every watch has been
+cancelled.
 
 The events are those of `Whereabouts.watch`; see
 [whereabouts](https://pub.dev/packages/whereabouts) for the settings and

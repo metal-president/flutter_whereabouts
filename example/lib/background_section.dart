@@ -42,6 +42,7 @@ class _BackgroundSectionState extends State<BackgroundSection> {
   }
 
   void _start() {
+    if (_watch != null) return;
     const settings = WatchSettings(distanceFilter: 10);
     final tracking = TrackingSettings(
       android: AndroidTrackingSettings(notification: _notification()),

@@ -21,6 +21,13 @@
 // "background handler:" in the device log. It needs location at all times.
 // With FAIL=<n>, the handler fails the first n times it is called in an
 // isolate, to check with PENDING=storage that it gets those positions again.
+//
+// MANUAL=twice starts a watch of whereabouts_tracking_always, a second one
+// 10 seconds later, and ends the second one after 10 more seconds. It prints
+// what the streams and the handler get, to check by hand that the handler
+// gets each position once. It needs location at all times.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:whereabouts/whereabouts.dart';
@@ -54,8 +61,54 @@ const _tracking = TrackingSettings(
   ),
 );
 
+/// What the handler got with MANUAL=twice.
+final _twice = <LocationEvent>[];
+
+@pragma('vm:entry-point')
+void _onTwice(LocationEvent event) {
+  _twice.add(event);
+  _printTwice('handler', event);
+}
+
+void _printTwice(String name, LocationEvent event) {
+  final what = event is PositionUpdate
+      ? event.position.timestamp.toIso8601String()
+      : '$event';
+  // ignore: avoid_print
+  print('twice: ${DateTime.now().toIso8601String()} $name $what');
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  if (_manual == 'twice') {
+    test('manual twice', () async {
+      await Future<void>.delayed(const Duration(seconds: _delay));
+      await TrackingAlways.setBackgroundHandler(_onTwice);
+      StreamSubscription<LocationEvent> start(String name) =>
+          TrackingAlways.watch(const WatchSettings(), _tracking).events.listen(
+            (event) => _printTwice(name, event),
+            // ignore: avoid_print
+            onError: (Object e) => print('twice: $name error $e'),
+          );
+      final first = start('first');
+      await Future<void>.delayed(const Duration(seconds: 10));
+      final second = start('second');
+      await Future<void>.delayed(const Duration(seconds: 10));
+      await second.cancel();
+      // ignore: avoid_print
+      print('twice: second cancelled');
+      await Future<void>.delayed(const Duration(seconds: 5));
+      await first.cancel();
+      final positions = _twice.whereType<PositionUpdate>().toList();
+      // ignore: avoid_print
+      print(
+        'twice: the handler got ${positions.length} positions, '
+        '${positions.toSet().length} different ones',
+      );
+    }, timeout: const Timeout(Duration(seconds: _delay + 60)));
+    return;
+  }
 
   if (_manual.isNotEmpty) {
     test('manual $_manual', () async {
