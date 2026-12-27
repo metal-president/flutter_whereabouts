@@ -5,7 +5,14 @@ import 'package:whereabouts_tracking_always/whereabouts_tracking_always.dart';
 
 void main() {
   test('decodes a position with every field', () {
-    final (:seq, :event, filter: _, received: _) = decodeEvent(
+    final (
+      :seq,
+      :event,
+      filter: _,
+      received: _,
+      attempts: _,
+      stopped: _,
+    ) = decodeEvent(
       '{"seq":3,"lat":35.68,"lng":139.76,"acc":5,"time":1700000000000,'
       '"alt":40.5,"altAcc":3,"msl":2.5,"mslAcc":4,"speed":1.5,"speedAcc":0.5,'
       '"heading":90,"headingAcc":10,"mock":true,"provider":"fused",'
@@ -32,17 +39,15 @@ void main() {
   });
 
   test('a seq that is not a number reads as none', () {
-    final (:seq, :event, filter: _, received: _) = decodeEvent(
-      '{"seq":"1","lat":1,"lng":2,"acc":3,"time":0}',
-    );
+    final (:seq, :event, filter: _, received: _, attempts: _, stopped: _) =
+        decodeEvent('{"seq":"1","lat":1,"lng":2,"acc":3,"time":0}');
     expect(seq, isNull);
     expect(event, isA<PositionUpdate>());
   });
 
   test('missing optional fields are null', () {
-    final (:seq, :event, filter: _, received: _) = decodeEvent(
-      '{"seq":1,"lat":1,"lng":2,"acc":3,"time":0}',
-    );
+    final (:seq, :event, filter: _, received: _, attempts: _, stopped: _) =
+        decodeEvent('{"seq":1,"lat":1,"lng":2,"acc":3,"time":0}');
     expect(seq, 1);
     final p = (event! as PositionUpdate).position;
     expect(p.ellipsoidalAltitude, isNull);
@@ -57,18 +62,24 @@ void main() {
       event: null,
       filter: null,
       received: null,
+      attempts: null,
+      stopped: false,
     ));
     expect(decodeEvent('{"seq":5,"lat":1,"lng":2,"acc":-1,"time":0}'), (
       seq: 5,
       event: null,
       filter: null,
       received: null,
+      attempts: null,
+      stopped: false,
     ));
     expect(decodeEvent('{"seq":6,"lat":1}'), (
       seq: 6,
       event: null,
       filter: null,
       received: null,
+      attempts: null,
+      stopped: false,
     ));
   });
 
@@ -78,12 +89,16 @@ void main() {
       event: const ServiceDisabled(),
       filter: null,
       received: null,
+      attempts: null,
+      stopped: false,
     ));
     expect(decodeEvent('{"seq":8,"type":"serviceEnabled"}'), (
       seq: 8,
       event: const ServiceEnabled(),
       filter: null,
       received: null,
+      attempts: null,
+      stopped: false,
     ));
   });
 
@@ -101,8 +116,33 @@ void main() {
     expect(decodeEnd('nope'), isNull);
   });
 
+  test('decodes the failed attempts of an event kept on the device', () {
+    int? attempts(String json) => decodeEvent(json).attempts;
+    const position = '"seq":1,"lat":1,"lng":2,"acc":3,"time":0';
+    expect(attempts('{$position}'), isNull);
+    expect(attempts('{$position,"attempts":0}'), 0);
+    expect(attempts('{$position,"attempts":2}'), 2);
+    expect(attempts('{$position,"attempts":-2}'), 0);
+    expect(attempts('{$position,"attempts":"2"}'), isNull);
+    expect(attempts('{"seq":1,"type":"serviceDisabled","attempts":1}'), 1);
+  });
+
+  test('decodes that the tracking was stopped', () {
+    final message = decodeEvent('{"type":"stopped","seq":7}');
+    expect(message.stopped, isTrue);
+    expect(message.seq, 7);
+    expect(message.event, isNull);
+  });
+
   test('decodes the filter of a position', () {
-    final (:seq, :event, :filter, :received) = decodeEvent(
+    final (
+      :seq,
+      :event,
+      :filter,
+      :received,
+      attempts: _,
+      stopped: _,
+    ) = decodeEvent(
       '{"seq":9,"lat":1,"lng":2,"acc":3,"time":0,'
       '"filter":{"maxAccuracy":50,"maxAge":30000000,"maxSpeed":70.5},'
       '"received":1700000000000}',
@@ -145,12 +185,16 @@ void main() {
       event: null,
       filter: null,
       received: null,
+      attempts: null,
+      stopped: false,
     ));
     expect(decodeEvent('[1,2]'), (
       seq: null,
       event: null,
       filter: null,
       received: null,
+      attempts: null,
+      stopped: false,
     ));
   });
 }
