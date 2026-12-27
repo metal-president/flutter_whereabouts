@@ -362,6 +362,42 @@ void main() {
     ]);
   });
 
+  // A watch that starts once location services are on again says nothing
+  // about them.
+  test('a watch started after location services came on again ends off', () {
+    final a = feed.add()
+      ..onEvent(_p(1))
+      ..onEvent(const ServiceDisabled());
+    final b = feed.add()..onEvent(_p(2));
+    a.onEvent(const ServiceEnabled());
+    b.onEvent(_p(3));
+    expect(given(), [
+      _p(1),
+      const ServiceDisabled(),
+      const ServiceEnabled(),
+      _p(2),
+      _p(3),
+    ]);
+  });
+
+  test('the same when the other watch ends before the first position', () {
+    final a = feed.add()
+      ..onEvent(_p(1))
+      ..onEvent(const ServiceDisabled());
+    final b = feed.add();
+    a.end();
+    // The position from before is left out, and tells nothing.
+    b.onEvent(_p(1));
+    expect(given(), [_p(1), const ServiceDisabled()]);
+    b.onEvent(_p(2));
+    expect(given(), [
+      _p(1),
+      const ServiceDisabled(),
+      const ServiceEnabled(),
+      _p(2),
+    ]);
+  });
+
   test('without a position yet, any watch can take over', () {
     final a = feed.add();
     final b = feed.add();

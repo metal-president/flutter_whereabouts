@@ -161,6 +161,11 @@ final class HandlerFeed {
       case PositionUpdate(:final position):
         if (_changed && _isGiven(position)) return;
         _changed = false;
+        // A watch that started once location services were on again does not
+        // report that they are.
+        if (_disabled && _source!._disabled == null) {
+          _give(const ServiceEnabled());
+        }
         final newest = _newest;
         final setBack = newest != null && _isClockSetBack(newest, position);
         if (newest == null ||
