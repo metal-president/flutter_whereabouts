@@ -237,7 +237,11 @@ checked before it is reported:
    outside the region.
 3. When the position is not, the exit is held back: the device counts as
    still inside, and the enter that may follow is not reported either. The
-   system goes on watching, and the next exit is checked again.
+   system goes on watching, and the next exit is checked again. With a
+   `margin`, it also watches a second circle, larger by the margin, until the
+   exit is reported or the device is back inside. So the exit comes when the
+   device goes on from between the border and the margin, also while the app
+   is not running.
 4. When no position comes, `reportIfUnknown` decides.
 
 ```dart
@@ -256,6 +260,13 @@ final office = Geofence.circle(
 | `margin` | 0 m | 0–1000 m | Larger: fewer false exits, real exits reported later. |
 | `timeout` | 20 s | 5–25 s | How long to wait for a precise position. |
 | `reportIfUnknown` | `true` | | `false`: fewer false exits, but a real exit can be lost when no position comes. |
+
+The system reports leaving the second circle as roughly as leaving any
+other, so with a `margin` the exit can come some way past it. The circle
+takes one of the [regions the system allows](#more-geofences-than-the-system-allows)
+while the exit is held back. When none is free, an exit held back can be
+lost, so with a `margin` add fewer geofences than the limit. (Above the limit,
+the `nearest` rotation makes room for the circle.)
 
 An exit that needs a new position is reported up to `timeout` later, and
 costs one precise position fix. On iOS, an exit is lost if the app ends

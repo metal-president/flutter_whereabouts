@@ -4,9 +4,11 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Chooses which geofences the system monitors when there are more than it
@@ -79,7 +81,7 @@ final class Rotation {
   @NonNull
   static Selection select(
       @NonNull Collection<GeofenceSpec> all, int available, @Nullable double[] position) {
-    return select(all, available, position, NEAREST);
+    return select(all, available, position, NEAREST, Set.of(), Set.of());
   }
 
   /**
@@ -92,19 +94,26 @@ final class Rotation {
    *     a boundary.
    * @param mode {@code nearest}, {@code newest} or {@code none} (which chooses
    *     the first ones, if ever there are too many).
+   * @param held the ids of geofences whose exit is still to come although the
+   *     device may be outside, and which want one more region each for that.
+   *     When it has to leave some out anyway, {@code nearest} chooses them
+   *     before the others and leaves out more for that, but none which is held
+   *     or which the device is in. When all fit, none is left out for that.
+   * @param entered the ids of geofences entered last: their exit is to come,
+   *     also when the position is outside already.
    */
   @NonNull
   static Selection select(
       @NonNull Collection<GeofenceSpec> all,
       int available,
       @Nullable double[] position,
-      @NonNull String mode) {
-    Set<String> ids = new LinkedHashSet<>();
-    if (all.size() <= available) {
-      for (GeofenceSpec spec : all) ids.add(spec.id);
-      return new Selection(ids, null);
-    }
-    if (!mode.equals(NEAREST)) {
+      @NonNull String mode,
+      @NonNull Set<String> held,
+      @NonNull Set<String> entered) {
+    boolean nearest = mode.equals(NEAREST);
+    if (all.size() <= available) return all(all);
+    if (!nearest) {
+      Set<String> ids = new LinkedHashSet<>();
       List<GeofenceSpec> order = new ArrayList<>(all);
       int count = Math.max(available, 0);
       int from = mode.equals(NEWEST) ? order.size() - count : 0;
@@ -114,17 +123,44 @@ final class Rotation {
     // One region is kept for the boundary.
     int slots = Math.max(available - 1, 0);
     List<GeofenceSpec> order = new ArrayList<>(all);
+    Comparator<GeofenceSpec> heldFirst = Comparator.comparing(spec -> !held.contains(spec.id));
     if (position == null) {
-      for (int i = 0; i < slots; i++) ids.add(order.get(i).id);
-      return new Selection(ids, null);
+      order.sort(heldFirst);
+      return new Selection(ids(order.subList(0, slots)), null);
     }
     double lat = position[0];
     double lng = position[1];
-    order.sort((a, b) -> Double.compare(edge(a, lat, lng), edge(b, lat, lng)));
-    for (int i = 0; i < slots; i++) ids.add(order.get(i).id);
-    double reach = edge(order.get(slots), lat, lng);
-    double radius = Math.min(Math.max(reach, MIN_BOUNDARY), MAX_BOUNDARY);
-    return new Selection(ids, new Boundary(lat, lng, radius));
+    int extra = held.size();
+    Predicate<GeofenceSpec> isKept =
+        spec ->
+            extra > 0
+                && (held.contains(spec.id)
+                    || entered.contains(spec.id)
+                    || edge(spec, lat, lng) <= 0);
+    order.sort(
+        heldFirst
+            .thenComparing(spec -> !isKept.test(spec))
+            .thenComparingDouble(spec -> edge(spec, lat, lng)));
+    int keep = (int) order.stream().filter(isKept).count();
+    slots = Math.max(slots - extra, Math.min(keep, slots));
+    double reach = MAX_BOUNDARY;
+    for (GeofenceSpec spec : order.subList(slots, order.size())) {
+      reach = Math.min(reach, edge(spec, lat, lng));
+    }
+    double radius = Math.max(reach, MIN_BOUNDARY);
+    return new Selection(ids(order.subList(0, slots)), new Boundary(lat, lng, radius));
+  }
+
+  @NonNull
+  private static Selection all(@NonNull Collection<GeofenceSpec> all) {
+    return new Selection(ids(all), null);
+  }
+
+  @NonNull
+  private static Set<String> ids(@NonNull Collection<GeofenceSpec> specs) {
+    Set<String> ids = new LinkedHashSet<>();
+    for (GeofenceSpec spec : specs) ids.add(spec.id);
+    return ids;
   }
 
   /** The distance from the device to the border of {@code spec}; negative inside. */
