@@ -439,6 +439,10 @@ void main() {
   the handler runs in a background engine.
 - Regions stay registered after the app ends and after the device
   restarts.
+- After the device restarts, the stored geofences and the handler cannot be
+  read until it is unlocked for the first time. Events that come before that
+  are delivered after the unlock, with the time at which they came. If the
+  app ends before the unlock, they are lost.
 
 ### Android
 

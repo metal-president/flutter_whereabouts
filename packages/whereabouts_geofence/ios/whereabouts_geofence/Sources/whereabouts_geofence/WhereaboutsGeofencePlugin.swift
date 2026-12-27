@@ -73,9 +73,17 @@ public final class WhereaboutsGeofencePlugin: NSObject, FlutterPlugin {
   /// Starts a headless engine running the Dart dispatcher. Main thread.
   private static func startBackground(_ dispatcher: Int64) -> Bool {
     if engine != nil { return true }
-    guard let info = FlutterCallbackCache.lookupCallbackInformation(dispatcher) else {
-      return false
+    var found = FlutterCallbackCache.lookupCallbackInformation(dispatcher)
+    if found == nil {
+      // Flutter reads its file of the callbacks only when the app launches. It
+      // could not then if that was before the first unlock after a restart of
+      // the device. A delegate of our own, without plugins, only reads it
+      // again, if no callback is known yet.
+      _ = FlutterPluginAppLifeCycleDelegate().application(
+        UIApplication.shared, willFinishLaunchingWithOptions: [:])
+      found = FlutterCallbackCache.lookupCallbackInformation(dispatcher)
     }
+    guard let info = found else { return false }
     task = UIApplication.shared.beginBackgroundTask(withName: "whereabouts_geofence") {
       stopBackground()
     }

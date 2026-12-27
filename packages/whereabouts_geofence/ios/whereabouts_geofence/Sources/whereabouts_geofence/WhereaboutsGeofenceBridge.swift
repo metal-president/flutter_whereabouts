@@ -506,6 +506,17 @@ final class BackgroundTime {
   }
 }
 
+/// What iOS reported while the stored geofences could not be read.
+struct EarlyCrossing {
+  let region: CLRegion
+  /// The geofence, or nil for the boundary of the rotation.
+  let id: String?
+  let isEntry: Bool
+  let time: Date
+  /// The last position Core Location knew then.
+  let location: CLLocation?
+}
+
 /// The state kept across launches, in a JSON file in Application Support:
 /// the geofences, the events not yet acknowledged and the callback handles.
 final class GeofenceStore {
@@ -533,6 +544,9 @@ final class GeofenceStore {
 
   /// Whether the file was read since this was set to false.
   var loaded = false
+
+  /// What came while the file could not be read, in order. Only in memory.
+  var early: [EarlyCrossing] = []
 
   /// A new event number. Numbers follow the clock, so they never repeat
   /// numbers kept in a file that could not be read at the time.
@@ -564,6 +578,7 @@ final class GeofenceStore {
       return
     }
     unreadable = false
+    loaded = true
     // A damaged file counts as empty.
     guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       return
@@ -580,17 +595,6 @@ final class GeofenceStore {
       new.exitFromState = max(new.exitFromState, old.exitFromState)
       return new
     }
-    // Of those, some may be of geofences that do not report the transition:
-    // only their regions were known.
-    for event in events {
-      guard let id = event["id"] as? String, let transition = event["transition"] as? String
-      else { continue }
-      geofences[id]?.reported = transition
-    }
-    events.removeAll {
-      guard let spec = ($0["id"] as? String).flatMap({ geofences[$0] }) else { return false }
-      return $0["transition"] as? String == "exit" ? !spec.exit : !spec.enter
-    }
     events = (object["events"] as? [[String: Any]] ?? []) + events
     nextSeq = max(nextSeq, (object["nextSeq"] as? NSNumber)?.intValue ?? 1)
     nextOrder = max(nextOrder, (object["nextOrder"] as? NSNumber)?.intValue ?? 1)
@@ -600,7 +604,6 @@ final class GeofenceStore {
     heldExits.formUnion(same.intersection(object["heldExits"] as? [String] ?? []))
     heldExits = heldExits.filter { geofences[$0]?.reported != "exit" }
     startedAgain.formUnion(same.intersection(object["startedAgain"] as? [String] ?? []))
-    loaded = true
     if let mode = object["rotation"] as? String, Rotation.modes.contains(mode) {
       rotation = mode
     }
@@ -733,6 +736,9 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   /// a device already outside it (the position was out of date) chooses
   /// again at once, since iOS reports no exit then.
   private var boundaryCheck = false
+  /// What came before the first unlock and is handled now: its time and
+  /// position count, not those of now.
+  private var replayed: EarlyCrossing?
   private var receivers: [Int: Receiver] = [:]
   private var nextOrder = 0
   /// Events sent to a receiver and not yet acknowledged: seq to receiver.
@@ -745,9 +751,10 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   /// before: their state is asked for, and outside is an exit.
   private var pendingExit: Set<String> = []
   /// The geofences whose exit waits for a position, with the number of the
-  /// check and their `generation`. One no longer in it was settled by a
+  /// check, their `generation`, and the exit if it came before the first
+  /// unlock. One no longer in it was settled by a
   /// position surely outside, or a later check took its place.
-  private var exitChecks: [String: (number: Int, generation: Int)] = [:]
+  private var exitChecks: [String: (number: Int, generation: Int, early: EarlyCrossing?)] = [:]
   private var lastCheck = 0
   /// Regions stopped and started again for an exit held back, until iOS says
   /// that they started: it does not list them meanwhile.
@@ -845,7 +852,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     if !store.unreadable {
       for id in Array(watches.keys) where !watched.contains(id) { stopWatch(id) }
     }
-    if boundary == nil && hasBoundary {
+    if boundary == nil && hasBoundary && !store.unreadable {
       manager.stopMonitoring(for: boundaryRegion())
       hasBoundary = false
     }
@@ -1062,12 +1069,53 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     }
   }
 
-  /// The file could be read at last: what is held back is known now.
+  /// The file could be read at last: what is held back is known now, and what
+  /// came meanwhile is handled like any other transition.
   private func loadedLate() {
-    guard store.loaded, manager != nil else { return }
-    // As at launch: nothing is known about what happened meanwhile.
-    sync(position: manager?.location, fresh: [], quiet: true)
+    guard store.loaded, let manager else { return }
+    store.loaded = false
+    // Events of geofences added meanwhile.
+    store.save()
+    let early = store.early
+    store.early = []
+    let leftIt = early.contains { $0.region.identifier == Rotation.boundaryId }
+    // As at launch: nothing is known about what happened meanwhile. After
+    // leaving the boundary, first those chosen before, so that the ones chosen
+    // next are known to be new.
+    sync(position: leftIt ? lastCenter : manager.location, fresh: [], quiet: true)
+    if leftIt { leftBoundary() }
     askWatches()
+    for crossing in early where crossing.id != nil {
+      replayed = crossing
+      if crossing.isEntry { didEnter(crossing.region) } else { didExit(crossing.region) }
+    }
+    replayed = nil
+  }
+
+  /// Keeps what iOS reported of [region] when the file could not be read so
+  /// far: how to handle it is not known before. When it can be read now, all
+  /// that was kept is handled, in order. Returns whether it was kept.
+  private func keepEarly(_ region: CLRegion, isEntry: Bool) -> Bool {
+    guard store.unreadable || !store.early.isEmpty else { return false }
+    let id = ourId(region) ?? watchedId(region)
+    let isBoundary = region.identifier == Rotation.boundaryId
+    guard id != nil || isBoundary else { return false }
+    if store.early.count >= GeofenceStore.maxEvents { store.early.removeFirst() }
+    store.early.append(
+      EarlyCrossing(
+        region: region, id: id, isEntry: isEntry, time: Date(), location: manager?.location))
+    store.retryLoad()
+    loadedLate()
+    // Among those that the app has added since.
+    if isBoundary, store.unreadable, !store.geofences.isEmpty { leftBoundary() }
+    return true
+  }
+
+  /// The time and the last known position, of what is handled now.
+  private var now: Date { replayed?.time ?? Date() }
+  private var lastLocation: CLLocation? {
+    if let replayed { return replayed.location }
+    return manager?.location
   }
 
   /// Monitors the region of `GeofenceSpec.watch` of [spec], whose exit is held
@@ -1091,12 +1139,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   /// The device left the region of `GeofenceSpec.watch` of geofence [id].
   private func leftWatch(_ id: String) {
     watchAsked.remove(id)
-    guard let spec = store.geofences[id] else {
-      // Before the first unlock: it is monitored only for an exit held back.
-      if store.unreadable { record(id, "exit") }
-      return
-    }
-    guard store.heldExits.contains(id) || store.unreadable else { return }
+    guard let spec = store.geofences[id], store.heldExits.contains(id) else { return }
     if let last = heldLast[id] { heldLast[id]?.left = isWithin(GeofenceService.atOnce, of: last.time) }
     // A check that runs starts the region again if it holds the exit back.
     if isChecking(id), surelyOutside(spec) == nil { return }
@@ -1138,15 +1181,21 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
 
   func launch(inBackground: Bool) {
     if store.unreadable {
-      // The first unlock: delivers what was kept back until then.
-      NotificationCenter.default.addObserver(
-        forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil,
-        queue: nil
-      ) { [weak self] _ in
-        GeofenceThread.shared.run { self?.deliver() }
+      // The first unlock, or the app was suspended then and is opened now:
+      // delivers what was kept back until then.
+      for name in [
+        UIApplication.protectedDataDidBecomeAvailableNotification,
+        UIApplication.didBecomeActiveNotification,
+      ] {
+        NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) {
+          [weak self] _ in
+          GeofenceThread.shared.run { self?.deliver() }
+        }
       }
     }
-    if !store.geofences.isEmpty || !store.events.isEmpty { ensureManager() }
+    // While the file cannot be read, there may be geofences: iOS gives the
+    // event it started the app for to a manager set up now.
+    if store.unreadable || !store.geofences.isEmpty || !store.events.isEmpty { ensureManager() }
     if inBackground {
       deliver()
     } else {
@@ -1264,6 +1313,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
         store.heldExits.remove(spec.id)
         initialEnter.removeValue(forKey: spec.id)
         heldLast.removeValue(forKey: spec.id)
+        store.early.removeAll { $0.id == spec.id }
       }
       // Also before the first unlock, when `sync` stops none.
       if fresh.contains(spec.id) || spec.checkMargin <= 0 { stopWatch(spec.id) }
@@ -1442,7 +1492,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   func startReceiving(_ id: Int, engine: Int, headless: Bool, port: DartPort) {
     nextOrder += 1
     receivers[id] = Receiver(id: id, engine: engine, headless: headless, port: port, order: nextOrder)
-    if !store.geofences.isEmpty { ensureManager() }
+    if store.unreadable || !store.geofences.isEmpty { ensureManager() }
     deliver()
   }
 
@@ -1474,10 +1524,6 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     loadedLate()
     let waiting = store.events.filter {
       guard let seq = ($0["seq"] as? NSNumber)?.intValue else { return false }
-      // Whether the app wants it is not known before the first unlock.
-      if store.unreadable, let id = $0["id"] as? String, store.geofences[id] == nil {
-        return false
-      }
       return inflight[seq] == nil
     }
     if waiting.isEmpty {
@@ -1527,20 +1573,16 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   }
 
   /// Keeps an event and delivers it. [location] is the position that
-  /// confirmed it; by default the last position Core Location knows.
-  private func record(_ id: String, _ transition: String, location: CLLocation? = nil) {
-    if store.unreadable, store.geofences[id] == nil,
-      store.events.last(where: { $0["id"] as? String == id })?["transition"] as? String
-        == transition
-    {
-      // Before the first unlock, from two regions of the same geofence.
-      return
-    }
+  /// confirmed it; by default the last position Core Location knows. [time]
+  /// is when it came, if a check that has ended since confirmed it.
+  private func record(
+    _ id: String, _ transition: String, location: CLLocation? = nil, time: Date? = nil
+  ) {
     var event: [String: Any] = [
       "seq": store.takeSeq(), "id": id, "transition": transition,
-      "timestamp": (Date().timeIntervalSince1970 * 1000).rounded(),
+      "timestamp": ((time ?? now).timeIntervalSince1970 * 1000).rounded(),
     ]
-    if let location = location ?? manager?.location, location.horizontalAccuracy >= 0,
+    if let location = location ?? lastLocation, location.horizontalAccuracy >= 0,
       CLLocationCoordinate2DIsValid(location.coordinate)
     {
       event["location"] = [
@@ -1555,7 +1597,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     if transition == "exit" {
       wasWatched = needsWatch(id)
       // iOS may report the exit of the other region too, or once more.
-      if wasWatched { store.geofences[id]?.exitFromState = Date().timeIntervalSince1970 }
+      if wasWatched { store.geofences[id]?.exitFromState = now.timeIntervalSince1970 }
       store.heldExits.remove(id)
       heldLast.removeValue(forKey: id)
     }
@@ -1585,19 +1627,20 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   /// reports the next transition (an exit, checked again, or an enter, not
   /// reported). With a margin, `GeofenceSpec.watch` is monitored too.
   private func checkExit(_ spec: GeofenceSpec) {
+    let early = isChecking(spec.id) ? exitChecks[spec.id]?.early : nil
     if let last = surelyOutside(spec) {
       exitChecks.removeValue(forKey: spec.id)
-      record(spec.id, "exit", location: last)
+      record(spec.id, "exit", location: last, time: early?.time)
       return
     }
-    let time = BackgroundTime()
     lastCheck += 1
     let number = lastCheck
-    exitChecks[spec.id] = (number, spec.generation)
+    exitChecks[spec.id] = (number, spec.generation, early ?? replayed)
+    let time = BackgroundTime()
     OneShot.request(accuracy: kCLLocationAccuracyBest, timeout: spec.checkTimeout) {
       [weak self] fix in
       guard let self else { return }
-      guard self.exitChecks[spec.id]?.number == number else {
+      guard let check = self.exitChecks[spec.id], check.number == number else {
         time.end()
         return
       }
@@ -1609,7 +1652,8 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
         let usable = fix.flatMap { $0.horizontalAccuracy >= 0 ? $0 : nil }
         let outside = usable.map { current.edge($0) > current.checkMargin } ?? current.reportIfUnknown
         if outside {
-          self.record(spec.id, "exit", location: usable)
+          self.record(
+            spec.id, "exit", location: usable ?? check.early?.location, time: check.early?.time)
         } else if self.monitored.contains(spec.id), current.reported != "exit" {
           // Otherwise no longer monitored, or the app was told last that the
           // device is outside: nothing to hold back.
@@ -1630,11 +1674,20 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     }
   }
 
+  /// Whether the position kept with [early], an exit, was recent and surely
+  /// not past the margin of [spec].
+  private func wasInside(_ early: EarlyCrossing, _ spec: GeofenceSpec) -> Bool {
+    guard let last = early.location, last.horizontalAccuracy >= 0,
+      early.time.timeIntervalSince(last.timestamp) < 30
+    else { return false }
+    return spec.edge(last) + last.horizontalAccuracy <= spec.checkMargin
+  }
+
   /// The last known position, if it is recent and farther outside [spec] than
   /// its accuracy plus the margin.
   private func surelyOutside(_ spec: GeofenceSpec) -> CLLocation? {
-    guard let last = manager?.location, last.horizontalAccuracy >= 0,
-      -last.timestamp.timeIntervalSinceNow < 30,
+    guard let last = lastLocation, last.horizontalAccuracy >= 0,
+      now.timeIntervalSince(last.timestamp) < 30,
       spec.edge(last) - last.horizontalAccuracy > spec.checkMargin
     else { return nil }
     return last
@@ -1656,16 +1709,17 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   }
 
   /// Whether [region] is one of this package's geofences and reports the
-  /// transition. While the file cannot be read, the region's own settings
-  /// tell.
+  /// transition.
   private func reports(_ region: CLRegion, enter: Bool) -> String? {
-    guard let id = ourId(region) else { return nil }
-    if let spec = store.geofences[id] { return (enter ? spec.enter : spec.exit) ? id : nil }
-    guard store.unreadable else { return nil }
-    return (enter ? region.notifyOnEntry : region.notifyOnExit) ? id : nil
+    guard let id = ourId(region), let spec = store.geofences[id] else { return nil }
+    return (enter ? spec.enter : spec.exit) ? id : nil
   }
 
   func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
+    if !keepEarly(region, isEntry: true) { didEnter(region) }
+  }
+
+  private func didEnter(_ region: CLRegion) {
     entered(region)
     if let id = ourId(region), !store.unreadable, !needsWatch(id) {
       // Back inside: no exit is held back any more.
@@ -1684,8 +1738,16 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     if let id = ourId(region), isChecking(id) {
       // Back inside before the exit check was done: neither is reported,
       // unless the app was told last that the device is outside.
-      exitChecks.removeValue(forKey: id)
-      if store.geofences[id]?.reported != "exit" {
+      let early = exitChecks.removeValue(forKey: id)?.early
+      if let early, let spec = store.geofences[id], spec.reportIfUnknown,
+        now.timeIntervalSince(early.time) > spec.checkTimeout, !wasInside(early, spec)
+      {
+        // Out for longer than a check takes, before the first unlock.
+        let current = replayed
+        replayed = early
+        record(id, "exit")
+        replayed = current
+      } else if store.geofences[id]?.reported != "exit" {
         setLast(region, "enter")
         return
       }
@@ -1704,13 +1766,17 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     // Inside as before: iOS lost the region, and it was started again.
     if wasLost, store.geofences[id]?.reported == "enter" { return }
     // Already reported from the state that came with the same transition.
-    if let time = initialEnter.removeValue(forKey: id), Date().timeIntervalSince(time) < 60 {
+    if let time = initialEnter.removeValue(forKey: id), now.timeIntervalSince(time) < 60 {
       return
     }
     record(id, "enter")
   }
 
   func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
+    if !keepEarly(region, isEntry: false) { didExit(region) }
+  }
+
+  private func didExit(_ region: CLRegion) {
     if region.identifier == Rotation.boundaryId {
       boundaryCheck = false
       leftBoundary()
@@ -1723,12 +1789,12 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     // Already counted from the state that came with the same transition.
     if let id = ourId(region), let spec = store.geofences[id],
       spec.reported == "exit" || isChecking(id),
-      (0..<GeofenceService.twice).contains(Date().timeIntervalSince1970 - spec.exitFromState)
+      (0..<GeofenceService.twice).contains(now.timeIntervalSince1970 - spec.exitFromState)
     {
       if isChecking(id), let location = surelyOutside(spec) {
         // Settles the check that runs, which may get no position.
-        exitChecks.removeValue(forKey: id)
-        record(id, "exit", location: location)
+        let early = exitChecks.removeValue(forKey: id)?.early
+        record(id, "exit", location: location, time: early?.time)
       }
       return
     }
@@ -1809,7 +1875,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     if state == .inside, wantsEnter, store.geofences[id]?.enter == true {
       initialEnter[id] = Date()
       record(id, "enter")
-    } else if state == .outside, wantsExit || leftUnnoticed(id) {
+    } else if state == .outside, wantsExit || !store.unreadable && leftUnnoticed(id) {
       store.geofences[id]?.exitFromState = Date().timeIntervalSince1970
       left(region)
     }
