@@ -6,12 +6,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.location.Location;
 import android.os.Build;
+import android.os.SystemClock;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import com.google.android.gms.common.ConnectionResult;
 import com.google.android.gms.common.GoogleApiAvailability;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.location.CurrentLocationRequest;
+import com.google.android.gms.location.FusedLocationProviderClient;
 import com.google.android.gms.location.Geofence;
 import com.google.android.gms.location.GeofenceStatusCodes;
 import com.google.android.gms.location.GeofencingClient;
@@ -24,11 +26,15 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -50,28 +56,107 @@ final class GeofenceBackend {
   /** How long a position for choosing the geofences is waited for. */
   static final long POSITION_MILLIS = 20_000;
 
+  /** The clients of Google Play services. Replaced in tests. */
+  static Function<Context, GeofencingClient> geofencing = LocationServices::getGeofencingClient;
+
+  static Function<Context, FusedLocationProviderClient> positions =
+      LocationServices::getFusedLocationProviderClient;
+
   private GeofenceBackend() {}
 
   /**
-   * Which add or remove last changed each geofence, by id: an exit check
-   * holds an exit back only for the geofence it checked, not for one added
-   * again meanwhile.
+   * Which add last stored each geofence, by id, also with the same content:
+   * a failed add puts back only the geofences no later add stored again.
    */
   private static final Map<String, Long> generations = new HashMap<>();
 
+  /**
+   * Which add last changed the content of each geofence, by id: an exit check
+   * counts only for the geofence it checked, not for another one that
+   * replaced it meanwhile.
+   */
+  private static final Map<String, Long> contents = new HashMap<>();
+
   private static long lastGeneration;
 
-  private static void changed(@NonNull Iterable<String> ids) {
-    for (String id : ids) generations.put(id, ++lastGeneration);
+  /** The initial triggers of a geofence with {@code initialTrigger}. */
+  private static final int INITIAL =
+      GeofencingRequest.INITIAL_TRIGGER_ENTER | GeofencingRequest.INITIAL_TRIGGER_DWELL;
+
+  /** {@link #triggerAgain}: not to be registered again. */
+  private static final int AS_IS = -1;
+
+  /** How long a geofence that an add registered is left as it is. */
+  static final long AS_IS_MILLIS = 60_000;
+
+  /** How long after {@link #triggerAgain} the system may report twice. */
+  static final long TWICE_MILLIS = 5 * 60_000;
+
+  /**
+   * Until when a geofence added again is left as it is, by id: this process
+   * registered it for an add a moment ago, or its dwell time runs. Each
+   * registration asks the system to report the initial state once more and
+   * starts the dwell time again.
+   */
+  private static final Map<String, Long> asIsUntil = new HashMap<>();
+
+  /** A running check of an exit. */
+  private static final class Check {
+    /** The {@link #content} of the geofence it checks. */
+    final long content;
+
+    Check(@NonNull String id) {
+      content = content(id);
+    }
   }
 
+  /**
+   * The running exit checks, by geofence. One no longer in it was settled by
+   * a surely outside position, or a later check took its place.
+   */
+  private static final Map<String, Check> checking = new HashMap<>();
+
+  /** Counts the calls of {@link #locationChanged}. */
+  private static int locationChanges;
+
   private static void forget(@NonNull Iterable<String> ids) {
-    for (String id : ids) generations.remove(id);
+    for (String id : ids) {
+      generations.remove(id);
+      contents.remove(id);
+      asIsUntil.remove(id);
+    }
+  }
+
+  /**
+   * Location was turned off or on: the system may have dropped the geofences
+   * without telling the app, so the next add registers them again.
+   */
+  static void locationChanged() {
+    locationChanges++;
+    asIsUntil.clear();
+  }
+
+  private static boolean isChecking(@NonNull String id) {
+    Check check = checking.get(id);
+    return check != null && check.content == content(id);
   }
 
   private static long generation(@NonNull String id) {
-    Long generation = generations.get(id);
-    return generation == null ? 0 : generation;
+    return generations.getOrDefault(id, 0L);
+  }
+
+  private static long content(@NonNull String id) {
+    return contents.getOrDefault(id, 0L);
+  }
+
+  /** Puts {@code id} back to the number it had ({@code before}; 0: none). */
+  private static void renumber(
+      @NonNull Map<String, Long> numbers, @NonNull String id, long before) {
+    if (before == 0) {
+      numbers.remove(id);
+    } else {
+      numbers.put(id, before);
+    }
   }
 
   /** {@code playServicesUnavailable} when Google Play services cannot be used, else null. */
@@ -129,9 +214,53 @@ final class GeofenceBackend {
     void run(@NonNull Serial.Turn turn, @NonNull WhereaboutsGeofenceBridge.Result result);
   }
 
+  /** What an add changed, to put it back if the add fails. */
+  private static final class Added {
+    /** The ids it stored. */
+    final Set<String> ids = new LinkedHashSet<>();
+
+    /** Those of {@link #ids} that were stored with the same content. */
+    final Set<String> same = new HashSet<>();
+
+    /** The geofences stored before, in their order. */
+    @NonNull final Map<String, GeofenceSpec> previous;
+
+    /** Those registered before. */
+    @NonNull final Set<String> monitored;
+
+    /** The geofences whose exits were held back before. */
+    @NonNull final Set<String> held;
+
+    /** The last transitions before. */
+    @NonNull final Map<String, String> last;
+
+    /** The numbers of {@link #ids} before, and as this add set them. */
+    final Map<String, Long> generationsBefore = new HashMap<>();
+
+    final Map<String, Long> contentsBefore = new HashMap<>();
+    final Map<String, Long> generationsAfter = new HashMap<>();
+
+    /** Reads the state before the add from {@code store}. */
+    Added(@NonNull GeofenceStore store) {
+      previous = store.geofences();
+      monitored = store.monitored();
+      held = store.heldExits();
+      last = store.lastTransitions();
+    }
+
+    /** Whether {@code id} is still stored as this add left it. */
+    boolean storedLast(@NonNull String id) {
+      return generationsAfter.get(id) == generation(id);
+    }
+  }
+
   /**
    * Stores {@code specs}, replacing those with the same ids, and registers them.
-   * All or none: on failure the stored geofences are put back.
+   * One stored with the same content goes on, with its exit check and an exit
+   * held back. It is registered again too, since the system may have dropped
+   * it without telling the app, unless that was just done, and only asks for
+   * what was not reported yet (see {@link #triggerAgain}). All or none: on failure the stored geofences
+   * are put back.
    */
   static void add(
       @NonNull Context context,
@@ -146,14 +275,13 @@ final class GeofenceBackend {
       @NonNull List<GeofenceSpec> specs,
       @NonNull WhereaboutsGeofenceBridge.Result result) {
     GeofenceStore store = new GeofenceStore(context);
-    Map<String, GeofenceSpec> previous = store.geofences();
-    Map<String, GeofenceSpec> next = new LinkedHashMap<>(previous);
-    Set<String> ids = new LinkedHashSet<>();
+    Added added = new Added(store);
+    Map<String, GeofenceSpec> next = new LinkedHashMap<>(added.previous);
     for (GeofenceSpec spec : specs) {
       // Moved to the end: the newest for the "newest" rotation.
       next.remove(spec.id);
       next.put(spec.id, spec);
-      ids.add(spec.id);
+      added.ids.add(spec.id);
     }
     // Checked again here: adds that came together pass the bridge's check.
     if (next.size() > WhereaboutsGeofenceBridge.MAX_GEOFENCES) {
@@ -167,17 +295,27 @@ final class GeofenceBackend {
       return;
     }
     store.putGeofences(next);
-    Map<String, Long> before = generations(ids);
-    changed(ids);
-    Map<String, Long> added = generations(ids);
-    // Added again: whatever was known about being inside no longer holds.
-    Set<String> held = store.heldExits();
-    Set<String> wasHeld = new HashSet<>(held);
-    wasHeld.retainAll(ids);
-    if (held.removeAll(ids)) store.putHeldExits(held);
-    // Registered before the add: those it unregisters to make room are
-    // registered again quietly if it fails.
-    Set<String> monitoredBefore = store.monitored();
+    Set<String> fresh = new LinkedHashSet<>();
+    for (String id : added.ids) {
+      added.generationsBefore.put(id, generation(id));
+      added.contentsBefore.put(id, content(id));
+      long generation = ++lastGeneration;
+      generations.put(id, generation);
+      added.generationsAfter.put(id, generation);
+      GeofenceSpec old = added.previous.get(id);
+      if (old != null && old.sameAs(next.get(id))) {
+        added.same.add(id);
+      } else {
+        contents.put(id, generation);
+        asIsUntil.remove(id);
+        fresh.add(id);
+      }
+    }
+    // Replaced: whatever was known about being inside no longer holds.
+    Set<String> held = new HashSet<>(added.held);
+    if (held.removeAll(fresh)) store.putHeldExits(held);
+    Map<String, String> last = new HashMap<>(added.last);
+    if (last.keySet().removeAll(fresh)) store.putLastTransitions(last);
     position(
         context,
         needsPosition(store, next.size()),
@@ -186,7 +324,8 @@ final class GeofenceBackend {
                 context,
                 turn,
                 position,
-                ids,
+                fresh,
+                added.same,
                 Collections.emptySet(),
                 false,
                 true,
@@ -194,17 +333,7 @@ final class GeofenceBackend {
                   if (code == WhereaboutsGeofenceBridge.OK) {
                     result.finish(code, fields);
                   } else if (turn.isCurrent()) {
-                    putBack(
-                        context,
-                        turn,
-                        position,
-                        ids,
-                        previous,
-                        monitoredBefore,
-                        wasHeld,
-                        before,
-                        added,
-                        () -> result.finish(code, fields));
+                    putBack(context, turn, position, added, () -> result.finish(code, fields));
                   } else {
                     // Ran out of time (already answered with a timeout): put
                     // back in a turn of its own, before the waiting changes.
@@ -215,55 +344,44 @@ final class GeofenceBackend {
                                 context,
                                 later,
                                 position,
-                                ids,
-                                previous,
-                                monitoredBefore,
-                                wasHeld,
-                                before,
                                 added,
                                 () -> end.finish(WhereaboutsGeofenceBridge.OK, new JSONObject())));
                   }
                 }));
   }
 
-  @NonNull
-  private static Map<String, Long> generations(@NonNull Set<String> ids) {
-    Map<String, Long> result = new HashMap<>();
-    for (String id : ids) result.put(id, generation(id));
-    return result;
-  }
-
   /**
    * Puts back what a failed add replaced, in {@code turn}: the geofences
-   * still as the add left them ({@code added}), with their exits held back
-   * and their generations from {@code before}. Those registered before the
-   * add ({@code monitoredBefore}) that it unregistered to make room are
-   * registered again without an initial trigger too.
+   * still as the add left them, with their exits held back and their
+   * numbers from before. Those registered before the add that it
+   * unregistered to make room are registered again without an initial
+   * trigger too. Those it stored with the same content only get their place
+   * in the order back.
    */
   private static void putBack(
       @NonNull Context context,
       @NonNull Serial.Turn turn,
       @Nullable double[] position,
-      @NonNull Set<String> ids,
-      @NonNull Map<String, GeofenceSpec> previous,
-      @NonNull Set<String> monitoredBefore,
-      @NonNull Set<String> wasHeld,
-      @NonNull Map<String, Long> before,
-      @NonNull Map<String, Long> added,
+      @NonNull Added added,
       @NonNull Runnable done) {
     GeofenceStore store = new GeofenceStore(context);
     Map<String, GeofenceSpec> now = store.geofences();
     Set<String> heldNow = store.heldExits();
+    Set<String> kept = new HashSet<>();
     Set<String> replaced = new HashSet<>();
+    Set<String> otherRegion = new HashSet<>();
     Set<String> removed = new HashSet<>();
-    for (String id : ids) {
-      Long generation = added.get(id);
-      if (generation == null || generation != generation(id)) continue;
-      GeofenceSpec old = previous.get(id);
-      if (old != null) {
+    for (String id : added.ids) {
+      if (!added.storedLast(id)) continue;
+      GeofenceSpec old = added.previous.get(id);
+      if (added.same.contains(id)) {
+        kept.add(id);
+      } else if (old != null) {
+        // What came while the add ran holds, if it was for the same region.
+        if (!old.hasRegionOf(now.get(id))) otherRegion.add(id);
         now.put(id, old);
         replaced.add(id);
-        if (wasHeld.contains(id)) heldNow.add(id);
+        if (added.held.contains(id)) heldNow.add(id);
       } else {
         now.remove(id);
         removed.add(id);
@@ -272,21 +390,37 @@ final class GeofenceBackend {
     // Those the add unregistered to make room (nearest rotation), still
     // stored: the device did not enter them. (After a late failure, the
     // reconcile that follows registers them all again quietly.)
-    Set<String> unregistered = new HashSet<>(monitoredBefore);
+    Set<String> unregistered = new HashSet<>(added.monitored);
     unregistered.removeAll(store.monitored());
-    unregistered.removeAll(ids);
+    for (String id : added.ids) if (!kept.contains(id)) unregistered.remove(id);
     unregistered.retainAll(now.keySet());
-    store.putGeofences(inPreviousOrder(now, previous, added));
-    store.putHeldExits(heldNow);
-    // The same geofences as before the add.
-    for (String id : replaced) {
-      Long generation = before.get(id);
-      if (generation == null || generation == 0) {
-        generations.remove(id);
-      } else {
-        generations.put(id, generation);
+    // Unregistering them ended the exits held back; not those of geofences
+    // whose exit came since.
+    Map<String, String> last = store.lastTransitions();
+    for (String id : unregistered) {
+      if (added.held.contains(id) && !isChecking(id) && !"exit".equals(last.get(id))) {
+        heldNow.add(id);
       }
     }
+    store.putGeofences(inPreviousOrder(now, added));
+    store.putHeldExits(heldNow);
+    // The same geofences as before the add.
+    for (String id : kept) renumber(generations, id, added.generationsBefore.get(id));
+    for (String id : replaced) {
+      renumber(generations, id, added.generationsBefore.get(id));
+      renumber(contents, id, added.contentsBefore.get(id));
+      // The system keeps the new one if registering this one again fails.
+      asIsUntil.remove(id);
+      // For another region, nothing is known then.
+      String before = added.last.get(id);
+      if (last.containsKey(id)) {
+        if (otherRegion.contains(id)) last.remove(id);
+      } else if (before != null) {
+        last.put(id, before);
+      }
+    }
+    last.keySet().removeAll(removed);
+    store.putLastTransitions(last);
     forget(removed);
     // Registered again as they were: without an initial trigger, since
     // nothing changed for them.
@@ -297,6 +431,7 @@ final class GeofenceBackend {
         turn,
         position,
         Collections.emptySet(),
+        Collections.emptySet(),
         restored,
         false,
         true,
@@ -304,19 +439,82 @@ final class GeofenceBackend {
   }
 
   /**
+   * The initial triggers that {@code spec}, just added again with the same
+   * content, is registered with: only for what the system may not have
+   * reported yet. If the device entered ({@code last} is the last transition),
+   * the exit and the dwell, otherwise the enter. {@link #AS_IS} when it need
+   * not be registered again (see {@link #asIsUntil}).
+   */
+  private static int triggerAgain(
+      @NonNull GeofenceStore store,
+      @NonNull GeofenceSpec spec,
+      @Nullable String last,
+      boolean held,
+      boolean registered) {
+    long now = SystemClock.elapsedRealtime();
+    if (registered && now < asIsUntil.getOrDefault(spec.id, 0L)) return AS_IS;
+    // The check reports the exit, or registers the geofence again. (Not after
+    // an exit: then an enter was missed, and is asked for below.)
+    if (isChecking(spec.id) && !"exit".equals(last)) return 0;
+    int trigger = 0;
+    // An exit held back is checked again: the device may have gone on.
+    if (held || "enter".equals(last) || "dwell".equals(last)) {
+      trigger = GeofencingRequest.INITIAL_TRIGGER_EXIT;
+      if (spec.dwellMillis > 0 && !"dwell".equals(last)) {
+        trigger |= GeofencingRequest.INITIAL_TRIGGER_DWELL;
+      }
+    } else if (spec.initialTrigger || "exit".equals(last)) {
+      // Known to be outside: inside now is a real entry.
+      trigger = INITIAL;
+    }
+    if (trigger != 0) store.putAskedAgain(spec.id, now);
+    return trigger;
+  }
+
+  /** An add registered {@code spec} with {@code trigger}. */
+  private static void registeredForAdd(@NonNull GeofenceSpec spec, int trigger) {
+    long until = SystemClock.elapsedRealtime() + AS_IS_MILLIS;
+    // With an initial enter, the dwell time counts from that event.
+    boolean dwell = (trigger & INITIAL) == GeofencingRequest.INITIAL_TRIGGER_DWELL;
+    // Not shorter than what an initial enter that came first has set.
+    asIsUntil.merge(spec.id, dwell ? until + dwellMillis(spec) : until, Math::max);
+  }
+
+  private static int dwellMillis(@NonNull GeofenceSpec spec) {
+    return (int) Math.min(spec.dwellMillis, Integer.MAX_VALUE);
+  }
+
+  /**
+   * Whether {@code transition}, just received, is the {@code last} one (or
+   * the exit being checked) once more, because the geofence was registered
+   * again meanwhile.
+   */
+  private static boolean receivedTwice(
+      @NonNull GeofenceStore store,
+      @NonNull String id,
+      @NonNull String transition,
+      @Nullable String last) {
+    boolean same =
+        transition.equals(last)
+            || (transition.equals("enter") && "dwell".equals(last))
+            || (transition.equals("exit") && isChecking(id));
+    if (!same) return false;
+    // Negative after a restart of the device.
+    long since = SystemClock.elapsedRealtime() - store.askedAgain(id);
+    return since >= 0 && since < TWICE_MILLIS;
+  }
+
+  /**
    * {@code now} with the geofences that were there before the failed add
-   * ({@code previous}) back in their places, for the newest rotation; those
-   * added since (a later generation than the add's) after them.
+   * back in their places, for the newest rotation; those added since (a later
+   * generation than the add's) after them.
    */
   @NonNull
   private static Map<String, GeofenceSpec> inPreviousOrder(
-      @NonNull Map<String, GeofenceSpec> now,
-      @NonNull Map<String, GeofenceSpec> previous,
-      @NonNull Map<String, Long> added) {
-    long since = 0;
-    for (long generation : added.values()) since = Math.max(since, generation);
+      @NonNull Map<String, GeofenceSpec> now, @NonNull Added added) {
+    long since = Collections.max(added.generationsAfter.values());
     Map<String, GeofenceSpec> result = new LinkedHashMap<>();
-    for (String id : previous.keySet()) {
+    for (String id : added.previous.keySet()) {
       GeofenceSpec spec = now.get(id);
       if (spec != null && generation(id) <= since) result.put(id, spec);
     }
@@ -328,17 +526,15 @@ final class GeofenceBackend {
 
   /**
    * Whether {@code spec} is still the stored geofence that was checked: no
-   * add or remove changed it since ({@code checked} holds its generation
-   * then).
+   * add or remove changed it since ({@code checked} holds the number of its
+   * content then). Added again with the same content, it is.
    */
   private static boolean unchanged(
       @NonNull GeofenceSpec spec,
       @NonNull Map<String, Long> checked,
       @NonNull Map<String, GeofenceSpec> stored) {
-    Long generation = checked.get(spec.id);
-    return generation != null
-        && generation == generation(spec.id)
-        && stored.containsKey(spec.id);
+    Long content = checked.get(spec.id);
+    return content != null && content == content(spec.id) && stored.containsKey(spec.id);
   }
 
   /** Whether {@code spec} is {@link #unchanged} and registered. */
@@ -630,6 +826,7 @@ final class GeofenceBackend {
                       position,
                       Collections.emptySet(),
                       Collections.emptySet(),
+                      Collections.emptySet(),
                       false,
                       // Not again if this too runs out of time: the
                       // registrations stay marked unknown for the next
@@ -651,6 +848,7 @@ final class GeofenceBackend {
         position,
         Collections.emptySet(),
         Collections.emptySet(),
+        Collections.emptySet(),
         again,
         true,
         result);
@@ -668,6 +866,8 @@ final class GeofenceBackend {
    *
    * @param fresh ids registered again even if already registered, with their
    *     own initialTrigger: geofences the app has just added.
+   * @param same ids the app has just added again with the same content:
+   *     registered again too, asking for what was not reported yet.
    * @param restored ids registered again even if already registered, without
    *     an initial trigger: geofences put back after a failed add.
    * @param again when true, the system may have dropped the registrations
@@ -682,6 +882,7 @@ final class GeofenceBackend {
       @NonNull Serial.Turn turn,
       @Nullable double[] position,
       @NonNull Set<String> fresh,
+      @NonNull Set<String> same,
       @NonNull Set<String> restored,
       boolean again,
       boolean reconcileWhenLate,
@@ -728,22 +929,38 @@ final class GeofenceBackend {
       for (String id : recorded) if (!selection.ids.contains(id)) gone.add(id);
       if (store.hasBoundary() && selection.boundary == null) gone.add(Rotation.BOUNDARY_ID);
     }
-    List<Geofence> initial = new ArrayList<>();
-    List<Geofence> quiet = new ArrayList<>();
+    // By initial trigger, those with INITIAL before those without one.
+    Map<Integer, List<Geofence>> groups = new TreeMap<>(Collections.reverseOrder());
+    Map<String, String> last = store.lastTransitions();
+    Set<String> heldNow = store.heldExits();
+    boolean lastChanged = false;
     for (String id : selection.ids) {
       GeofenceSpec spec = all.get(id);
       if (spec == null) continue;
+      int trigger;
       if (fresh.contains(id)) {
-        (spec.initialTrigger && !again ? initial : quiet).add(build(spec));
+        trigger = spec.initialTrigger && !again ? INITIAL : 0;
       } else if (restored.contains(id)) {
-        quiet.add(build(spec));
-      } else if (!current.contains(id)) {
+        trigger = 0;
+      } else if (nearest && !resync && !recorded.contains(id)) {
         // Chosen now by the nearest rotation: if the device is inside, that is
         // a real entry, so it is reported. When registering from the start,
         // or chosen by another mode, nothing is reported.
-        (resync || !nearest ? quiet : initial).add(build(spec));
+        trigger = INITIAL;
+        lastChanged |= last.remove(id) != null;
+      } else if (same.contains(id)) {
+        trigger =
+            triggerAgain(
+                store, spec, last.get(id), heldNow.contains(id), current.contains(id));
+        if (trigger == AS_IS) continue;
+      } else if (!current.contains(id)) {
+        trigger = 0;
+      } else {
+        continue;
       }
+      groups.computeIfAbsent(trigger, t -> new ArrayList<>()).add(build(spec));
     }
+    if (lastChanged) store.putLastTransitions(last);
     List<Geofence> boundary = new ArrayList<>();
     if (selection.boundary != null) {
       Rotation.Boundary b = selection.boundary;
@@ -805,54 +1022,41 @@ final class GeofenceBackend {
           // Not monitored, so far away: no exit is held back any more.
           Set<String> held = store.heldExits();
           if (held.retainAll(selection.ids)) store.putHeldExits(held);
-          addGroup(
+          addGroups(
               context,
-              initial,
-              GeofencingRequest.INITIAL_TRIGGER_ENTER | GeofencingRequest.INITIAL_TRIGGER_DWELL,
+              turn,
+              groups.entrySet().iterator(),
+              (trigger, id) -> {
+                registered.add(id);
+                if (fresh.contains(id) || same.contains(id)) {
+                  registeredForAdd(all.get(id), trigger);
+                } else {
+                  asIsUntil.remove(id);
+                }
+              },
               (code2, fields2) -> {
                 if (code2 != WhereaboutsGeofenceBridge.OK) {
                   failed.finish(code2, fields2);
                   return;
                 }
-                for (Geofence g : initial) registered.add(g.getRequestId());
-                if (!turn.isCurrent()) {
-                  failed.finish(WhereaboutsGeofenceBridge.TIMEOUT, new JSONObject());
-                  return;
-                }
+                // With an initial exit: a device already outside (the position
+                // was out of date) chooses again at once.
                 addGroup(
                     context,
-                    quiet,
-                    0,
+                    boundary,
+                    GeofencingRequest.INITIAL_TRIGGER_EXIT,
                     (code3, fields3) -> {
                       if (code3 != WhereaboutsGeofenceBridge.OK) {
                         failed.finish(code3, fields3);
                         return;
                       }
-                      for (Geofence g : quiet) registered.add(g.getRequestId());
-                      if (!turn.isCurrent()) {
-                        failed.finish(WhereaboutsGeofenceBridge.TIMEOUT, new JSONObject());
-                        return;
+                      if (turn.isCurrent()) {
+                        store.putMonitored(new LinkedHashSet<>(selection.ids), selection.boundary);
+                        if (resync) store.clearStale(mark);
+                      } else {
+                        late.run();
                       }
-                      // With an initial exit: a device already outside (the
-                      // position was out of date) chooses again at once.
-                      addGroup(
-                          context,
-                          boundary,
-                          GeofencingRequest.INITIAL_TRIGGER_EXIT,
-                          (code4, fields4) -> {
-                            if (code4 != WhereaboutsGeofenceBridge.OK) {
-                              failed.finish(code4, fields4);
-                              return;
-                            }
-                            if (turn.isCurrent()) {
-                              store.putMonitored(
-                                  new LinkedHashSet<>(selection.ids), selection.boundary);
-                              if (resync) store.clearStale(mark);
-                            } else {
-                              late.run();
-                            }
-                            result.finish(code4, fields4);
-                          });
+                      result.finish(code3, fields3);
                     });
               });
         };
@@ -955,6 +1159,45 @@ final class GeofenceBackend {
     }
   }
 
+  /**
+   * Registers the geofences of {@code groups}, by initial trigger, one group
+   * after the other in {@code turn}; {@code registered} gets each trigger and
+   * id.
+   */
+  private static void addGroups(
+      @NonNull Context context,
+      @NonNull Serial.Turn turn,
+      @NonNull Iterator<Map.Entry<Integer, List<Geofence>>> groups,
+      @NonNull BiConsumer<Integer, String> registered,
+      @NonNull WhereaboutsGeofenceBridge.Result result) {
+    if (!groups.hasNext()) {
+      result.finish(WhereaboutsGeofenceBridge.OK, new JSONObject());
+      return;
+    }
+    Map.Entry<Integer, List<Geofence>> group = groups.next();
+    int changes = locationChanges;
+    addGroup(
+        context,
+        group.getValue(),
+        group.getKey(),
+        (code, fields) -> {
+          if (code != WhereaboutsGeofenceBridge.OK) {
+            result.finish(code, fields);
+            return;
+          }
+          for (Geofence g : group.getValue()) {
+            registered.accept(group.getKey(), g.getRequestId());
+            // Location changed meanwhile: perhaps dropped already.
+            if (changes != locationChanges) asIsUntil.remove(g.getRequestId());
+          }
+          if (!turn.isCurrent()) {
+            result.finish(WhereaboutsGeofenceBridge.TIMEOUT, new JSONObject());
+            return;
+          }
+          addGroups(context, turn, groups, registered, result);
+        });
+  }
+
   private static void addGroup(
       @NonNull Context context,
       @NonNull List<Geofence> geofences,
@@ -998,7 +1241,8 @@ final class GeofenceBackend {
       return;
     }
     try {
-      LocationServices.getFusedLocationProviderClient(context)
+      positions
+          .apply(context)
           .getLastLocation()
           .addOnCompleteListener(
               t -> {
@@ -1039,7 +1283,8 @@ final class GeofenceBackend {
             .setMaxUpdateAgeMillis(0)
             .build();
     try {
-      LocationServices.getFusedLocationProviderClient(context)
+      positions
+          .apply(context)
           .getCurrentLocation(request, null)
           .addOnCompleteListener(t -> callback.onFix(t.isSuccessful() ? t.getResult() : null));
     } catch (RuntimeException e) {
@@ -1092,6 +1337,7 @@ final class GeofenceBackend {
     GeofenceStore store = new GeofenceStore(context);
     Map<String, GeofenceSpec> stored = store.geofences();
     Set<String> held = store.heldExits();
+    Map<String, String> last = store.lastTransitions();
     boolean heldChanged = false;
     boolean boundary = false;
     List<GeofenceSpec> report = new ArrayList<>();
@@ -1104,20 +1350,50 @@ final class GeofenceBackend {
       }
       GeofenceSpec spec = stored.get(g.getRequestId());
       if (spec == null) continue;
+      if (transition.equals("enter") && isChecking(spec.id)) {
+        // Back inside before the check was done: neither is reported, unless
+        // the app was told last that the device is outside.
+        checking.remove(spec.id);
+        if (!"exit".equals(last.get(spec.id))) {
+          dwellStarts(spec);
+          countsAsInside(last, spec.id);
+          continue;
+        }
+      }
+      boolean endsHeld = transition.equals("enter") && held.contains(spec.id);
+      if (!endsHeld && receivedTwice(store, spec.id, transition, last.get(spec.id))) {
+        // Settles a check that runs, which may get no position.
+        if (!transition.equals("exit") || !isChecking(spec.id) || !surelyOutside(spec, location)) {
+          continue;
+        }
+      }
+      if (transition.equals("exit")) {
+        asIsUntil.remove(spec.id);
+      } else if (transition.equals("enter")) {
+        dwellStarts(spec);
+      }
       if (!transition.equals("dwell") && held.remove(spec.id)) {
         heldChanged = true;
         // Back inside after an exit that was held back: not reported.
-        if (transition.equals("enter")) continue;
+        if (transition.equals("enter")) {
+          countsAsInside(last, spec.id);
+          continue;
+        }
       }
-      if (!spec.reports(transition)) continue;
-      if (transition.equals("exit") && spec.checkExit && !surelyOutside(spec, location)) {
+      if (transition.equals("exit")
+          && spec.exit
+          && spec.checkExit
+          && !surelyOutside(spec, location)) {
         check.add(spec);
-        checked.put(spec.id, generation(spec.id));
-      } else {
-        report.add(spec);
+        checked.put(spec.id, content(spec.id));
+        continue;
       }
+      if (transition.equals("exit")) checking.remove(spec.id);
+      last.put(spec.id, transition);
+      if (spec.reports(transition)) report.add(spec);
     }
     if (heldChanged) store.putHeldExits(held);
+    store.putLastTransitions(last);
     if (boundary) {
       // Chooses again meanwhile; the events do not wait for it.
       hold.keep();
@@ -1140,6 +1416,11 @@ final class GeofenceBackend {
       }
     }
     confirm(context, hold, check, checked, location, report, transition, callback);
+  }
+
+  /** The device did not leave after all: a dwell that came still holds. */
+  private static void countsAsInside(@NonNull Map<String, String> last, @NonNull String id) {
+    if (!"dwell".equals(last.get(id))) last.put(id, "enter");
   }
 
   private static boolean surelyOutside(@NonNull GeofenceSpec spec, @Nullable Location l) {
@@ -1169,7 +1450,12 @@ final class GeofenceBackend {
       return;
     }
     long timeout = 0;
-    for (GeofenceSpec spec : check) timeout = Math.max(timeout, spec.checkTimeoutMillis);
+    Map<String, Check> running = new HashMap<>();
+    for (GeofenceSpec spec : check) {
+      timeout = Math.max(timeout, spec.checkTimeoutMillis);
+      running.put(spec.id, new Check(spec.id));
+    }
+    checking.putAll(running);
     freshPosition(
         context,
         Priority.PRIORITY_HIGH_ACCURACY,
@@ -1180,7 +1466,9 @@ final class GeofenceBackend {
           GeofenceStore store = new GeofenceStore(context);
           Map<String, GeofenceSpec> stored = store.geofences();
           Set<String> held = store.heldExits();
+          Map<String, String> last = store.lastTransitions();
           for (GeofenceSpec spec : check) {
+            if (!checking.remove(spec.id, running.get(spec.id))) continue;
             boolean outside =
                 fix == null
                     ? spec.reportIfUnknown
@@ -1188,9 +1476,10 @@ final class GeofenceBackend {
             if (outside) {
               // Not reported when removed or replaced meanwhile.
               if (unchanged(spec, checked, stored)) confirmed.add(spec);
-            } else if (unchanged(spec, checked, stored)) {
-              // Otherwise removed or replaced meanwhile: nothing to hold
-              // back. (rearm drops it if it is no longer monitored then.)
+            } else if (unchanged(spec, checked, stored) && !"exit".equals(last.get(spec.id))) {
+              // Otherwise removed or replaced meanwhile, or the app was told
+              // last that the device is outside: nothing to hold back. (rearm
+              // drops it if it is no longer monitored then.)
               held.add(spec.id);
               rearm.add(spec);
             }
@@ -1199,10 +1488,21 @@ final class GeofenceBackend {
             store.putHeldExits(held);
             rearm(context, hold, rearm, checked);
           }
+          for (GeofenceSpec spec : confirmed) last.put(spec.id, transition);
+          // The device counts as inside.
+          for (GeofenceSpec spec : rearm) countsAsInside(last, spec.id);
+          store.putLastTransitions(last);
           List<JSONObject> events = events(report, transition, trigger);
           events.addAll(events(confirmed, transition, fix != null ? fix : trigger));
           callback.onEvents(events);
         });
+  }
+
+  /** Entered: the dwell time runs, which registering it again would restart. */
+  private static void dwellStarts(@NonNull GeofenceSpec spec) {
+    if (spec.dwellMillis <= 0) return;
+    long until = SystemClock.elapsedRealtime() + dwellMillis(spec) + AS_IS_MILLIS;
+    asIsUntil.merge(spec.id, until, Math::max);
   }
 
   /**
@@ -1238,6 +1538,7 @@ final class GeofenceBackend {
           for (GeofenceSpec spec : specs) {
             if (stillRegistered(spec, checked, stored, monitored)) {
               geofences.add(build(spec));
+              asIsUntil.remove(spec.id);
             } else if ((!stored.containsKey(spec.id) || !monitored.contains(spec.id))
                 && held.remove(spec.id)) {
               // Removed, or no longer monitored: nothing is held back. (One
@@ -1304,9 +1605,9 @@ final class GeofenceBackend {
 
   @NonNull
   private static Geofence build(@NonNull GeofenceSpec spec) {
-    int transitions = 0;
-    if (spec.enter) transitions |= Geofence.GEOFENCE_TRANSITION_ENTER;
-    if (spec.exit) transitions |= Geofence.GEOFENCE_TRANSITION_EXIT;
+    // Both, also when not reported to the app: to know where the device is
+    // when the geofence is added again.
+    int transitions = Geofence.GEOFENCE_TRANSITION_ENTER | Geofence.GEOFENCE_TRANSITION_EXIT;
     Geofence.Builder builder =
         new Geofence.Builder()
             .setRequestId(spec.id)
@@ -1314,14 +1615,14 @@ final class GeofenceBackend {
             .setExpirationDuration(Geofence.NEVER_EXPIRE);
     if (spec.dwellMillis > 0) {
       transitions |= Geofence.GEOFENCE_TRANSITION_DWELL;
-      builder.setLoiteringDelay((int) Math.min(spec.dwellMillis, Integer.MAX_VALUE));
+      builder.setLoiteringDelay(dwellMillis(spec));
     }
     return builder.setTransitionTypes(transitions).build();
   }
 
   @NonNull
   private static GeofencingClient client(@NonNull Context context) {
-    return LocationServices.getGeofencingClient(context);
+    return geofencing.apply(context);
   }
 
   /** The broadcast for {@link GeofenceReceiver}; mutable, the system adds the event. */

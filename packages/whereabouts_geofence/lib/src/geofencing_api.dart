@@ -29,6 +29,13 @@ abstract final class Geofencing {
 
   /// Registers [geofence], replacing a registered one with the same id.
   ///
+  /// When the registered one is equal to [geofence], it goes on: an
+  /// [GeofenceTransition.enter] or [GeofenceTransition.dwell] already
+  /// reported is not reported a second time, and an exit check in progress
+  /// goes on. So this can be called every time the app starts. To find out
+  /// again whether the device is inside, [remove] the geofence first, then
+  /// add it with [Geofence.initialTrigger].
+  ///
   /// Up to [GeofencingCapabilities.maxGeofences] geofences can be registered;
   /// beyond what the system monitors at a time, [setRotation] decides which
   /// ones it monitors.
@@ -39,7 +46,8 @@ abstract final class Geofencing {
   /// [GeofenceUnsupportedException] for a dwell time on iOS.
   static Future<void> add(Geofence geofence) => addAll([geofence]);
 
-  /// Registers [geofences], replacing registered ones with the same ids.
+  /// Registers [geofences], replacing registered ones with the same ids;
+  /// those equal to the registered ones go on (see [add]).
   /// Either all are added or none (see [add] for the errors).
   ///
   /// Throws an [ArgumentError] if two of them have the same id.

@@ -28,6 +28,9 @@ final class GeofenceBackend {
     return "playServicesUnavailable";
   }
 
+  /** Nothing is registered: this build has no geofencing. */
+  static void locationChanged() {}
+
   static void add(
       @NonNull Context context,
       @NonNull List<GeofenceSpec> specs,

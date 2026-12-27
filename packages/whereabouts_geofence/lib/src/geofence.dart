@@ -22,8 +22,8 @@ enum GeofenceRotation {
   nearest,
 
   /// The system monitors the geofences added last; older ones stay
-  /// registered but are not monitored until newer ones are removed. The
-  /// device's position is not used.
+  /// registered but are not monitored until newer ones are removed, and
+  /// transitions meanwhile are not reported. The device's position is not used.
   newest,
 
   /// No rotation: adding more geofences than the system allows throws a
@@ -127,14 +127,15 @@ sealed class Geofence {
 
   /// A circle of [radius] meters around [latitude], [longitude].
   ///
-  /// - [id] names the geofence: events carry it, and adding another
+  /// - [id] names the geofence: events carry it, and adding a different
   ///   geofence with the same id replaces this one. 1 to 100 characters.
   /// - [notifyOnEnter] and [notifyOnExit] choose the transitions to report.
   /// - [initialTrigger]: when true and the device is already inside the
   ///   region when the geofence is added, an [GeofenceTransition.enter]
   ///   event follows (and on Android a [GeofenceTransition.dwell] event
   ///   after [dwell]). When false, the first event comes with the next
-  ///   transition. The same on iOS and Android.
+  ///   transition. The same on iOS and Android. Adding an equal geofence
+  ///   again reports only what was not reported yet (see `Geofencing.add`).
   /// - [dwell]: Android only. Also report [GeofenceTransition.dwell] once the
   ///   device has stayed inside for this long. Adding a geofence with a dwell
   ///   time on iOS throws a `GeofenceUnsupportedException`.
@@ -356,8 +357,11 @@ final class GeofenceEvent {
   /// What happened.
   final GeofenceTransition transition;
 
-  /// When the app received the event from the system. An event is kept
-  /// until the app handles it, so it can be delivered later than this.
+  /// When the app learned of the transition, not when the device crossed the
+  /// border: the system reports it later, and one that happened while the
+  /// system did not have the geofence is found out only when the geofence is
+  /// added again. An event is kept until the app handles it, so it can be
+  /// delivered later than this.
   final DateTime timestamp;
 
   /// The position that triggered the event (Android), or the last position

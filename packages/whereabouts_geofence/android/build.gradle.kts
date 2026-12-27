@@ -50,6 +50,9 @@ android {
             // src/gms: Play services geofencing. src/platform: unavailable.
             java.srcDir(if (useGms) "src/gms/java" else "src/platform/java")
         }
+        getByName("test") {
+            if (useGms) java.srcDir("src/testGms/java")
+        }
     }
 
     testOptions {

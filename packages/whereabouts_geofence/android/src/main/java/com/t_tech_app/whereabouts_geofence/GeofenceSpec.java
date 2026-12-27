@@ -57,6 +57,27 @@ final class GeofenceSpec {
     this.reportIfUnknown = reportIfUnknown;
   }
 
+  /** Whether {@code other} has the same content: every field is equal. */
+  boolean sameAs(@NonNull GeofenceSpec other) {
+    return id.equals(other.id)
+        && latitude == other.latitude
+        && longitude == other.longitude
+        && radius == other.radius
+        && enter == other.enter
+        && exit == other.exit
+        && initialTrigger == other.initialTrigger
+        && dwellMillis == other.dwellMillis
+        && checkExit == other.checkExit
+        && checkMargin == other.checkMargin
+        && checkTimeoutMillis == other.checkTimeoutMillis
+        && reportIfUnknown == other.reportIfUnknown;
+  }
+
+  /** Whether {@code other} has the same center and radius. */
+  boolean hasRegionOf(@NonNull GeofenceSpec other) {
+    return latitude == other.latitude && longitude == other.longitude && radius == other.radius;
+  }
+
   /** Whether events of {@code transition} ({@code enter}, ...) are wanted. */
   boolean reports(@NonNull String transition) {
     return switch (transition) {

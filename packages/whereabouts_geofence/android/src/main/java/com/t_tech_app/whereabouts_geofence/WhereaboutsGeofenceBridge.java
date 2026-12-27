@@ -1,7 +1,10 @@
 package com.t_tech_app.whereabouts_geofence;
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.location.LocationManager;
 import android.os.Build;
@@ -63,7 +66,17 @@ public final class WhereaboutsGeofenceBridge {
 
   /** Called with the application context before any other call. */
   static void init(@NonNull Context c) {
-    if (context == null) context = c.getApplicationContext();
+    if (context != null) return;
+    context = c.getApplicationContext();
+    // Sent by the system only, so it needs no exported flag.
+    context.registerReceiver(
+        new BroadcastReceiver() {
+          @Override
+          public void onReceive(Context receiverContext, Intent intent) {
+            GeofenceBackend.locationChanged();
+          }
+        },
+        new IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION));
   }
 
   /**

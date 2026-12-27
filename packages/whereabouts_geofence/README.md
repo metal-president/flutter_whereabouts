@@ -136,7 +136,13 @@ await Geofencing.removeAll(); // every geofence of this package
 final geofences = await Geofencing.registered();
 ```
 
-Adding a geofence with the id of a registered one replaces it.
+Adding a geofence with the id of a registered one replaces it. When all its
+settings are the same too, it goes on: an `enter` or `dwell` already reported
+is not reported a second time, and an [exit check](#exit-check) in progress
+goes on. So an app can add its geofences every time it starts. To find out
+again whether the device is inside, remove the geofence and then add it with
+`initialTrigger`.
+
 `Geofencing.addAll` adds several at once: all of them or none.
 
 ### Events
@@ -153,10 +159,13 @@ final subscription = Geofencing.events.listen((event) {
 ```
 
 A `GeofenceEvent` has the geofence `id`, the `transition` (`enter`, `exit`
-or `dwell`), the `timestamp` when the app received it, and the `location`
+or `dwell`), the `timestamp` when the app learned of it, and the `location`
 that triggered it when known (on iOS, the last position Core Location
-knew), with its `horizontalAccuracy`. Exits triggered by imprecise
-positions are filtered by the [exit check](#exit-check).
+knew), with its `horizontalAccuracy`. The device crossed the border earlier
+than the `timestamp`: the system reports a transition some time later, and
+one that it missed is found out only when the geofence is added again. Exits
+triggered by imprecise positions are filtered by the
+[exit check](#exit-check).
 
 The handler:
 
@@ -201,9 +210,12 @@ background engine automatically.
 - `initialTrigger` (default `false`): when the device is already inside
   the region when the geofence is added, report `enter` at once (and, on
   Android, `dwell` after the dwell time). When false, the first event comes
-  with the next transition.
+  with the next transition. Adding the same geofence again reports only
+  what was not reported yet.
 - `dwell` (Android only): also report `dwell` once the device has stayed
-  inside for this long. On iOS, adding a geofence with a dwell time throws
+  inside for this long. When the app starts and adds the geofence again
+  during that time, the time starts again, so `dwell` comes later, once. On
+  iOS, adding a geofence with a dwell time throws
   `GeofenceUnsupportedException`.
 - `exitCheck` (default `ExitCheck()`): how an exit is checked before it is
   reported; see [Exit check](#exit-check). `ExitCheck.off` reports every
@@ -246,7 +258,8 @@ final office = Geofence.circle(
 | `reportIfUnknown` | `true` | | `false`: fewer false exits, but a real exit can be lost when no position comes. |
 
 An exit that needs a new position is reported up to `timeout` later, and
-costs one precise position fix. Use `ExitCheck.off` to report every exit
+costs one precise position fix. On iOS, an exit is lost if the app ends
+during that time. Use `ExitCheck.off` to report every exit
 the system sends, with no position fix.
 
 ### More geofences than the system allows
@@ -268,7 +281,9 @@ await Geofencing.setRotation(GeofenceRotation.newest);
   since it was left out.
 - `GeofenceRotation.newest`: the geofences added last (adding a geofence
   again makes it the newest). Older ones stay registered and are monitored
-  again once newer ones are removed. The device's position is not used.
+  again once newer ones are removed. Transitions meanwhile are not reported:
+  when the device leaves one and comes back before it is monitored again, no
+  event tells so. The device's position is not used.
 - `GeofenceRotation.none`: no rotation. Adding more geofences than the
   system allows throws `GeofenceLimitException`, as does switching to
   `none` with too many registered.
@@ -425,8 +440,9 @@ void main() {
   updated or force stopped, and when the data of Google Play services is
   cleared. The package registers them again after a restart, after an
   update and whenever the app starts. Geofences added again this way do not
-  use `initialTrigger`, and transitions while they were dropped are not
-  reported.
+  use `initialTrigger`. A transition while they were dropped is reported only
+  if your app adds the same geofence again, and only if an earlier transition
+  came or the geofence has `initialTrigger`.
 - With location, or Google Location Accuracy, turned off, adding geofences
   throws `GeofenceUnavailableException` with `serviceDisabled`, and removing
   them still works. With rotation, geofences it chooses meanwhile are
