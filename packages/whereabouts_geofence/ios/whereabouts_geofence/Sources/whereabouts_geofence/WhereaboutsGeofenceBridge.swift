@@ -567,6 +567,10 @@ final class GeofenceStore {
   /// started again with the app, and those asked for by an add of the same
   /// geofence. The next add of the same geofence asks for their state.
   var startedAgain: Set<String> = []
+  /// The geofences that the nearest rotation left out, each until it is
+  /// chosen and it is known whether the device is inside. (Empty after an
+  /// update from a version that did not store them.)
+  var leftOut: Set<String> = []
   var dispatcher: Int64 = 0
   var handler: Int64 = 0
 
@@ -642,6 +646,7 @@ final class GeofenceStore {
     heldExits.formUnion(same.intersection(object["heldExits"] as? [String] ?? []))
     heldExits = heldExits.filter { geofences[$0]?.reported != "exit" }
     startedAgain.formUnion(same.intersection(object["startedAgain"] as? [String] ?? []))
+    leftOut.formUnion(same.intersection(object["leftOut"] as? [String] ?? []))
     if let mode = object["rotation"] as? String, Rotation.modes.contains(mode) {
       rotation = mode
     }
@@ -668,7 +673,7 @@ final class GeofenceStore {
     let object: [String: Any] = [
       "geofences": geofences.values.map(\.json), "events": events, "nextSeq": nextSeq,
       "nextOrder": nextOrder, "rotation": rotation, "heldExits": Array(heldExits),
-      "startedAgain": Array(startedAgain),
+      "startedAgain": Array(startedAgain), "leftOut": Array(leftOut),
       "dispatcher": NSNumber(value: dispatcher), "handler": NSNumber(value: handler),
     ]
     guard JSONSerialization.isValidJSONObject(object),
@@ -702,16 +707,21 @@ final class PendingAdd {
   var previous: [String: GeofenceSpec]
   /// The ids of all geofences whose exits were held back before.
   var held: Set<String>
+  /// `GeofenceStore.leftOut` before, and what it added to that.
+  let leftOut: Set<String>
+  let displaced: Set<String>
   let done: DartPort
   var timer: Timer?
 
   init(
     specs: [GeofenceSpec], previous: [String: GeofenceSpec], held: Set<String>,
-    waiting: Set<String>, done: DartPort
+    leftOut: Set<String>, displaced: Set<String>, waiting: Set<String>, done: DartPort
   ) {
     self.specs = specs
     self.previous = previous
     self.held = held
+    self.leftOut = leftOut
+    self.displaced = displaced
     self.waiting = waiting
     self.done = done
   }
@@ -859,7 +869,8 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
       stop(id)
     }
     // Geofences that are missing are monitored again without an initial
-    // state: nothing is known about what happened meanwhile.
+    // state: nothing is known about what happened meanwhile. Not so for those
+    // that the nearest rotation left out until now.
     sync(position: manager.location, fresh: [], quiet: true)
     askWatches()
     return manager
@@ -885,9 +896,11 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   ///     started again only when iOS no longer has the region (it may drop
   ///     one without telling the app), or to ask for an enter that did not
   ///     come yet. An exit that came while iOS did not have it is asked for.
-  ///   - quiet: whether other geofences started now get no initial state.
-  ///     When false (rotation), a device already inside gets an enter event:
-  ///     it entered after leaving the boundary.
+  ///   - quiet: whether other geofences started now get no initial state,
+  ///     except for those that the nearest rotation left out until now and
+  ///     that the device was not known to be in. When false (rotation), and
+  ///     for those, a device already inside gets an enter event: it entered
+  ///     after leaving the boundary.
   /// - Returns: the ids of [fresh] and [same] that were started.
   @discardableResult
   private func sync(
@@ -902,6 +915,23 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     let (ids, boundary) = Rotation.select(
       all, available: available, position: position, mode: store.rotation, held: held)
     let chosen = Set(ids)
+    if !store.unreadable {
+      let stored = Set(store.geofences.keys)
+      var leftOut =
+        nearest
+        ? store.leftOut.intersection(stored).subtracting(fresh)
+          .union(stored.subtracting(chosen)) : []
+      // Known inside: not asked for, so nothing will come.
+      if quiet {
+        leftOut = leftOut.filter {
+          !chosen.contains($0) || store.geofences[$0]?.reported != "enter"
+        }
+      }
+      if leftOut != store.leftOut {
+        store.leftOut = leftOut
+        store.save()
+      }
+    }
     // Before others start: iOS refuses more regions than its limit.
     let free = available - ids.count - (boundary == nil ? 0 : 1)
     let watched = Set(held.intersection(chosen).sorted().prefix(max(free, 0)))
@@ -929,11 +959,16 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
       let isFresh = fresh.contains(id)
       let isRestored = restored.contains(id)
       let isSame = same.contains(id)
-      if !isFresh && !isRestored && !isSame && monitored.contains(id) { continue }
+      // (Also when it was chosen before the app ended, but the answer did not
+      // come any more.)
+      let isLeftOut =
+        store.leftOut.contains(id) && spec.reported != "enter"
+        && (isRestored || !pendingInitial.contains(id))
+      if !isFresh && !isRestored && !isSame && !isLeftOut && monitored.contains(id) { continue }
       // Chosen now by the nearest rotation: a device inside has entered.
       let isChosenNow =
-        nearest && !quiet && !isFresh && !isRestored && !monitored.contains(id)
-      if isChosenNow, spec.reported != nil {
+        nearest && !isFresh && (isLeftOut || !quiet && !isRestored && !monitored.contains(id))
+      if isChosenNow, !quiet, spec.reported != nil {
         store.geofences[id]?.reported = nil
         store.save()
       }
@@ -953,6 +988,8 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
         pendingInitial.insert(id)
       } else {
         pendingInitial.remove(id)
+        // Nothing to ask for.
+        if isChosenNow, store.leftOut.remove(id) != nil { store.save() }
       }
       if isSame || isFresh, spec.reported == "enter", !isChosenNow, !rearming.contains(id),
         !isChecking(id),
@@ -964,6 +1001,11 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
         pendingExit.insert(id)
       } else {
         pendingExit.remove(id)
+      }
+      if isLeftOut, !isSame, !isRestored, monitored.contains(id), hasRegion(spec) {
+        // iOS has the region: only the answer is missing.
+        manager.requestState(for: spec.region)
+        continue
       }
       if isSame && monitored.contains(id) {
         // Asks once it has started.
@@ -984,7 +1026,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
         }
       }
       let isAsked = isSame && (pendingInitial.contains(id) || pendingExit.contains(id))
-      if isAsked || quiet && !isFresh && !isRestored {
+      if isAsked || quiet && !isFresh && !isRestored && !isChosenNow {
         // Until the state is known, also when the app ends before.
         if store.startedAgain.insert(id).inserted { store.save() }
       } else {
@@ -1023,6 +1065,13 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
 
   private func forgetStartedAgain(_ id: String) {
     if store.startedAgain.remove(id) != nil { store.save() }
+  }
+
+  /// It is known whether the device is inside the geofence [id]. (What comes
+  /// late for one that the rotation left out meanwhile does not count.)
+  private func forgetUnknown(_ id: String) {
+    let wasLeftOut = monitored.contains(id) && store.leftOut.remove(id) != nil
+    if store.startedAgain.remove(id) != nil || wasLeftOut { store.save() }
   }
 
   /// Whether an add waits for the region of geofence [id] to start.
@@ -1407,11 +1456,14 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
       added.append(spec)
     }
     store.save()
+    let leftOut = store.leftOut
     var waiting = sync(position: manager.location, fresh: fresh, same: same, quiet: false)
     // Of an earlier add that is not done yet: this one waits for it too.
     waiting.formUnion(same.filter { monitored.contains($0) && isStarting($0) })
     let pending = PendingAdd(
-      specs: added, previous: previous, held: held, waiting: waiting, done: done)
+      specs: added, previous: previous, held: held,
+      leftOut: leftOut, displaced: store.leftOut.subtracting(leftOut), waiting: waiting,
+      done: done)
     if waiting.isEmpty {
       // Every geofence is monitored already, or far away: kept until the
       // rotation chooses it.
@@ -1434,6 +1486,8 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
       // since is left as it is. One replaced since by an add not done yet:
       // that add puts back what this one replaced, if it fails too.
       var replaced: Set<String> = []
+      // Those whose enter came while the add ran.
+      var entered: Set<String> = []
       var stillAdding: Set<String> = []
       for spec in pending.specs {
         guard pending.storedLast(spec.id, in: store) else {
@@ -1460,6 +1514,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
           // For another region, nothing is known then.
           if let reported = store.geofences[spec.id]?.reported {
             old.reported = same(old.region, spec.region) ? reported : nil
+            if reported == "enter" { entered.insert(spec.id) }
           }
           store.geofences[spec.id] = old
           if pendingAdds.contains(where: {
@@ -1486,6 +1541,9 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
         guard let spec = store.geofences[id] else { continue }
         if spec.reported == "enter" { store.heldExits.insert(id) }
       }
+      // Not entered since either.
+      store.leftOut.subtract(pending.displaced)
+      store.leftOut.formUnion(pending.leftOut.intersection(replaced).subtracting(entered))
       store.save()
       // Back as they were: no initial state for the others, since nothing
       // changed for them.
@@ -1819,7 +1877,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     let wasLost = ourId(region).map { store.startedAgain.contains($0) } ?? false
     if let id = ourId(region) {
       pendingExit.remove(id)
-      forgetStartedAgain(id)
+      forgetUnknown(id)
     }
     if let id = ourId(region), isChecking(id) {
       // Back inside before the exit check was done: neither is reported,
@@ -1900,7 +1958,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   private func left(_ region: CLRegion) {
     if let id = ourId(region) {
       pendingExit.remove(id)
-      forgetStartedAgain(id)
+      forgetUnknown(id)
       // Outside again: the next enter is a new one.
       initialEnter.removeValue(forKey: id)
     }
@@ -1957,7 +2015,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     guard let id = ourId(region), state != .unknown else { return }
     let wantsEnter = pendingInitial.remove(id) != nil
     let wantsExit = pendingExit.remove(id) != nil
-    if wantsEnter || wantsExit { forgetStartedAgain(id) }
+    if wantsEnter || wantsExit { forgetUnknown(id) }
     if state == .inside, wantsEnter, store.geofences[id]?.enter == true {
       initialEnter[id] = now
       record(id, "enter")

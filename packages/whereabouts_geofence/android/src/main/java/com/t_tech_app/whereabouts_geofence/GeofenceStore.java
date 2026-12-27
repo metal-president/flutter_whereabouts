@@ -61,6 +61,12 @@ final class GeofenceStore {
     prefs.edit().putString("geofences", array.toString()).apply();
     Set<String> held = heldExits();
     if (held.retainAll(geofences.keySet())) putHeldExits(held);
+    Set<String> leftOut = leftOut();
+    if (leftOut.retainAll(geofences.keySet())) putLeftOut(leftOut);
+    for (Iterator<String> it = object("enterAsked").keys(); it.hasNext(); ) {
+      String id = it.next();
+      if (!geofences.containsKey(id)) putEnterAsked(id, null);
+    }
     Map<String, String> last = lastTransitions();
     if (last.keySet().retainAll(geofences.keySet())) putLastTransitions(last);
     JSONObject asked = askedAgain();
@@ -101,6 +107,56 @@ final class GeofenceStore {
 
   void putHeldExits(@NonNull Set<String> ids) {
     prefs.edit().putString("heldExits", new JSONArray(ids).toString()).commit();
+  }
+
+  /**
+   * The geofences that the nearest rotation left out, each until it is
+   * registered. (Empty after an update from a version that did not store
+   * them.)
+   */
+  @NonNull
+  Set<String> leftOut() {
+    return ids("leftOut");
+  }
+
+  /**
+   * When geofence {@code id}, left out until then, was registered to ask
+   * for its enter (time since the device started), or a time long ago.
+   */
+  long enterAsked(@NonNull String id) {
+    if (prefs.getInt("enterAskedBoot", 0) != bootCount) return Integer.MIN_VALUE;
+    return object("enterAsked").optLong(id, Integer.MIN_VALUE);
+  }
+
+  /** Stores {@link #enterAsked}, or forgets it when {@code time} is null: it came. */
+  void putEnterAsked(@NonNull String id, @Nullable Long time) {
+    boolean isKnown = prefs.getInt("enterAskedBoot", 0) == bootCount;
+    JSONObject asked = isKnown ? object("enterAsked") : new JSONObject();
+    if (time == null && !asked.has(id)) return;
+    try {
+      asked.put(id, time);
+    } catch (JSONException ignored) {
+      // Only thrown for invalid numbers.
+    }
+    prefs
+        .edit()
+        .putString("enterAsked", asked.toString())
+        .putInt("enterAskedBoot", bootCount)
+        .apply();
+  }
+
+  @NonNull
+  private JSONObject object(@NonNull String key) {
+    try {
+      return new JSONObject(prefs.getString(key, "{}"));
+    } catch (JSONException e) {
+      // A damaged value counts as empty.
+      return new JSONObject();
+    }
+  }
+
+  void putLeftOut(@NonNull Set<String> ids) {
+    prefs.edit().putString("leftOut", new JSONArray(ids).toString()).apply();
   }
 
   /**

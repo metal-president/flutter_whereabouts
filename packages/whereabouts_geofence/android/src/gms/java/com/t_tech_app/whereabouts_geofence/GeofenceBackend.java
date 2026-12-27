@@ -284,6 +284,9 @@ final class GeofenceBackend {
     /** The geofences whose exits were held back before. */
     @NonNull final Set<String> held;
 
+    /** The geofences the rotation had left out before. */
+    @NonNull final Set<String> leftOut;
+
     /** The last transitions before. */
     @NonNull final Map<String, String> last;
 
@@ -298,6 +301,7 @@ final class GeofenceBackend {
       previous = store.geofences();
       monitored = store.monitored();
       held = store.heldExits();
+      leftOut = store.leftOut();
       last = store.lastTransitions();
     }
 
@@ -458,6 +462,14 @@ final class GeofenceBackend {
     }
     store.putGeofences(inPreviousOrder(now, added));
     store.putHeldExits(heldNow);
+    // Not entered either since the add made the rotation leave them out.
+    Set<String> leftOut = store.leftOut();
+    leftOut.removeIf(id -> added.previous.containsKey(id) && !added.leftOut.contains(id));
+    Map<String, String> came = store.lastTransitions();
+    for (String id : replaced) {
+      if (added.leftOut.contains(id) && !isInside(came.get(id))) leftOut.add(id);
+    }
+    store.putLeftOut(leftOut);
     // The same geofences as before the add.
     for (String id : kept) renumber(generations, id, added.generationsBefore.get(id));
     for (String id : replaced) {
@@ -648,6 +660,21 @@ final class GeofenceBackend {
   }
 
   /**
+   * Whether geofence {@code id}, left out until then, was just registered to
+   * ask for its enter, which has not come: registered again, it asks again.
+   */
+  private static boolean isAskedNow(
+      @NonNull GeofenceStore store, @NonNull String id, @Nullable String last) {
+    long since = SystemClock.elapsedRealtime() - store.enterAsked(id);
+    return "exit".equals(last) && since >= 0 && since < TWICE_MILLIS;
+  }
+
+  /** Whether the device was inside as of the {@code last} transition. */
+  private static boolean isInside(@Nullable String last) {
+    return last != null && !last.equals("exit");
+  }
+
+  /**
    * {@code now} with the geofences that were there before the failed add
    * back in their places, for the newest rotation; those added since (a later
    * generation than the add's) after them.
@@ -808,8 +835,9 @@ final class GeofenceBackend {
   }
 
   /**
-   * Registers the stored geofences again, without initial triggers: the
-   * system may have dropped them (restart, update). Failures (no permission,
+   * Registers the stored geofences again, without initial triggers except for
+   * those that the nearest rotation left out until now: the system may have
+   * dropped them (restart, update). Failures (no permission,
    * location off) are ignored: the registrations count as unknown, so the
    * next change or app start registers them from the start.
    */
@@ -1016,8 +1044,9 @@ final class GeofenceBackend {
    *     an initial trigger: geofences put back after a failed add.
    * @param again when true, the system may have dropped the registrations
    *     (restart, update): every chosen geofence is registered, without an
-   *     initial trigger, and the others recorded are unregistered. On
-   *     failure the registrations count as not known.
+   *     initial trigger unless the nearest rotation left it out until now,
+   *     and the others recorded are unregistered. On failure the
+   *     registrations count as not known.
    * @param reconcileWhenLate whether to {@link #reconcile} when the turn ran
    *     out of time; otherwise the registrations are only marked unknown.
    */
@@ -1077,6 +1106,13 @@ final class GeofenceBackend {
     // Marked first, so that a failure leaves the registrations unknown.
     long mark = resync && stale == 0 ? store.markStale() : stale;
     Set<String> recorded = store.monitored();
+    // Those left out until now stay in the store until they are registered.
+    Set<String> leftOutNow = nearest ? new LinkedHashSet<>(all.keySet()) : new HashSet<>();
+    leftOutNow.removeAll(selection.ids);
+    Set<String> leftOut = nearest ? store.leftOut() : new HashSet<>();
+    leftOut.removeAll(fresh);
+    leftOut.addAll(leftOutNow);
+    store.putLeftOut(leftOut);
     // What is registered and need not be again.
     Set<String> current = resync ? new HashSet<>() : recorded;
 
@@ -1097,12 +1133,22 @@ final class GeofenceBackend {
       int trigger;
       if (fresh.contains(id)) {
         trigger = spec.initialTrigger && !again ? INITIAL : 0;
+      } else if (leftOut.contains(id) && !isInside(last.get(id))) {
+        // Chosen now by the nearest rotation: if the device is inside, that is
+        // a real entry, so it is reported.
+        trigger = INITIAL;
+        // Also for an add before the enter comes: it was outside.
+        lastChanged |= !"exit".equals(last.put(id, "exit"));
+        store.putAskedAgain(id, SystemClock.elapsedRealtime());
+        store.putEnterAsked(id, SystemClock.elapsedRealtime());
+      } else if ((resync || restored.contains(id)) && isAskedNow(store, id, last.get(id))) {
+        trigger = INITIAL;
+        store.putAskedAgain(id, SystemClock.elapsedRealtime());
       } else if (restored.contains(id)) {
         trigger = 0;
       } else if (nearest && !resync && !recorded.contains(id)) {
-        // Chosen now by the nearest rotation: if the device is inside, that is
-        // a real entry, so it is reported. When registering from the start,
-        // or chosen by another mode, nothing is reported.
+        // The same for one whose exit did not come. When registering from
+        // the start, or chosen by another mode, nothing is reported.
         trigger = INITIAL;
         lastChanged |= last.remove(id) != null;
       } else if (same.contains(id)) {
@@ -1234,6 +1280,7 @@ final class GeofenceBackend {
                       // Before the answer: its exit may come first.
                       watching.addAll(asked);
                       store.putMonitored(chosen, selection.boundary);
+                      store.putLeftOut(leftOutNow);
                       if (resync) store.clearStale(mark);
                       // Last, and on their own: the geofences do not depend on
                       // them. When refused (other code of the app may use the
@@ -1613,6 +1660,7 @@ final class GeofenceBackend {
         heldBackLast.remove(spec.id);
       }
       last.put(spec.id, transition);
+      if (isInside(transition)) store.putEnterAsked(spec.id, null);
       if (spec.reports(transition)) report.add(spec);
     }
     if (heldChanged) store.putHeldExits(held);
