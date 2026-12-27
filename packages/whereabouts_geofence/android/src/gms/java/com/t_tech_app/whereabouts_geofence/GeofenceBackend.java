@@ -290,6 +290,9 @@ final class GeofenceBackend {
     /** The last transitions before. */
     @NonNull final Map<String, String> last;
 
+    /** Those whose enter was asked for before, and when. */
+    @NonNull final Map<String, Long> enterAsked;
+
     /** The numbers of {@link #ids} before, and as this add set them. */
     final Map<String, Long> generationsBefore = new HashMap<>();
 
@@ -303,6 +306,7 @@ final class GeofenceBackend {
       held = store.heldExits();
       leftOut = store.leftOut();
       last = store.lastTransitions();
+      enterAsked = store.enterAsked();
     }
 
     /** Whether {@code id} is still stored as this add left it. */
@@ -374,6 +378,10 @@ final class GeofenceBackend {
     if (held.removeAll(fresh)) store.putHeldExits(held);
     Map<String, String> last = new HashMap<>(added.last);
     if (last.keySet().removeAll(fresh)) store.putLastTransitions(last);
+    Set<String> leftOut = new HashSet<>(added.leftOut);
+    if (leftOut.removeAll(fresh)) store.putLeftOut(leftOut);
+    Map<String, Long> enterAsked = new HashMap<>(added.enterAsked);
+    if (enterAsked.keySet().removeAll(fresh)) store.putEnterAsked(enterAsked);
     position(
         context,
         needsPosition(store, next.size()),
@@ -487,11 +495,26 @@ final class GeofenceBackend {
     }
     last.keySet().removeAll(removed);
     store.putLastTransitions(last);
-    forget(removed);
+    Map<String, Long> enterAsked = store.enterAsked();
+    for (String id : replaced) {
+      Long asked = added.enterAsked.get(id);
+      if (asked == null || isInside(came.get(id))) {
+        enterAsked.remove(id);
+      } else {
+        enterAsked.put(id, asked);
+      }
+    }
     // Registered again as they were: without an initial trigger, since
-    // nothing changed for them.
+    // nothing changed for them, unless their enter is still to come.
     Set<String> restored = new HashSet<>(replaced);
     restored.addAll(unregistered);
+    for (String id : restored) {
+      if (now.get(id).initialTrigger && !added.last.containsKey(id) && !came.containsKey(id)) {
+        enterAsked.put(id, SystemClock.elapsedRealtime());
+      }
+    }
+    store.putEnterAsked(enterAsked);
+    forget(removed);
     syncNow(
         context,
         turn,
@@ -516,6 +539,7 @@ final class GeofenceBackend {
       @NonNull GeofenceSpec spec,
       @Nullable String last,
       boolean held,
+      boolean enterAsked,
       boolean registered) {
     long now = SystemClock.elapsedRealtime();
     if (registered && now < asIsUntil.getOrDefault(spec.id, 0L)) return AS_IS;
@@ -529,8 +553,8 @@ final class GeofenceBackend {
       if (spec.dwellMillis > 0 && !"dwell".equals(last)) {
         trigger |= GeofencingRequest.INITIAL_TRIGGER_DWELL;
       }
-    } else if (spec.initialTrigger || "exit".equals(last)) {
-      // Known to be outside: inside now is a real entry.
+    } else if (spec.initialTrigger || "exit".equals(last) || enterAsked) {
+      // Known to be outside, or left out before: inside now is a real entry.
       trigger = INITIAL;
     }
     if (trigger != 0) store.putAskedAgain(spec.id, now);
@@ -660,13 +684,14 @@ final class GeofenceBackend {
   }
 
   /**
-   * Whether geofence {@code id}, left out until then, was just registered to
-   * ask for its enter, which has not come: registered again, it asks again.
+   * Whether a geofence was just registered to ask for its enter ({@code
+   * asked}: when, or null), which has not come: registered again, it asks
+   * again.
    */
-  private static boolean isAskedNow(
-      @NonNull GeofenceStore store, @NonNull String id, @Nullable String last) {
-    long since = SystemClock.elapsedRealtime() - store.enterAsked(id);
-    return "exit".equals(last) && since >= 0 && since < TWICE_MILLIS;
+  private static boolean isAskedNow(@Nullable Long asked, @Nullable String last) {
+    if (asked == null || isInside(last)) return false;
+    long since = SystemClock.elapsedRealtime() - asked;
+    return since >= 0 && since < TWICE_MILLIS;
   }
 
   /** Whether the device was inside as of the {@code last} transition. */
@@ -1083,6 +1108,8 @@ final class GeofenceBackend {
     Map<String, GeofenceSpec> all = store.geofences();
     String mode = store.rotation();
     boolean nearest = mode.equals(Rotation.NEAREST);
+    // Where the device is now, as far as known, not where it was.
+    double[] known = position;
     if (position == null && nearest) position = store.lastCenter();
     Set<String> heldNow = store.heldExits();
     Map<String, GeofenceSpec> watches = watched(all.values(), heldNow);
@@ -1107,10 +1134,21 @@ final class GeofenceBackend {
     long mark = resync && stale == 0 ? store.markStale() : stale;
     Set<String> recorded = store.monitored();
     // Those left out until now stay in the store until they are registered.
-    Set<String> leftOutNow = nearest ? new LinkedHashSet<>(all.keySet()) : new HashSet<>();
-    leftOutNow.removeAll(selection.ids);
     Set<String> leftOut = nearest ? store.leftOut() : new HashSet<>();
     leftOut.removeAll(fresh);
+    Set<String> leftOutNow = new LinkedHashSet<>();
+    if (nearest) {
+      for (GeofenceSpec spec : all.values()) {
+        if (selection.ids.contains(spec.id)) continue;
+        // Otherwise the device may have been inside all along.
+        if (leftOut.contains(spec.id)
+            || "exit".equals(last.get(spec.id))
+            || (spec.initialTrigger && !isInside(last.get(spec.id)))
+            || (known != null && Rotation.edge(spec, known[0], known[1]) > 0)) {
+          leftOutNow.add(spec.id);
+        }
+      }
+    }
     leftOut.addAll(leftOutNow);
     store.putLeftOut(leftOut);
     // What is registered and need not be again.
@@ -1127,6 +1165,8 @@ final class GeofenceBackend {
     // By initial trigger, those with INITIAL before those without one.
     Map<Integer, List<Geofence>> groups = new TreeMap<>(Collections.reverseOrder());
     boolean lastChanged = false;
+    Map<String, Long> enterAsked = store.enterAsked();
+    boolean enterAskedChanged = false;
     for (String id : selection.ids) {
       GeofenceSpec spec = all.get(id);
       if (spec == null) continue;
@@ -1137,11 +1177,10 @@ final class GeofenceBackend {
         // Chosen now by the nearest rotation: if the device is inside, that is
         // a real entry, so it is reported.
         trigger = INITIAL;
-        // Also for an add before the enter comes: it was outside.
-        lastChanged |= !"exit".equals(last.put(id, "exit"));
+        enterAsked.put(id, SystemClock.elapsedRealtime());
+        enterAskedChanged = true;
         store.putAskedAgain(id, SystemClock.elapsedRealtime());
-        store.putEnterAsked(id, SystemClock.elapsedRealtime());
-      } else if ((resync || restored.contains(id)) && isAskedNow(store, id, last.get(id))) {
+      } else if ((resync || restored.contains(id)) && isAskedNow(enterAsked.get(id), last.get(id))) {
         trigger = INITIAL;
         store.putAskedAgain(id, SystemClock.elapsedRealtime());
       } else if (restored.contains(id)) {
@@ -1151,10 +1190,17 @@ final class GeofenceBackend {
         // the start, or chosen by another mode, nothing is reported.
         trigger = INITIAL;
         lastChanged |= last.remove(id) != null;
+        enterAsked.put(id, SystemClock.elapsedRealtime());
+        enterAskedChanged = true;
       } else if (same.contains(id)) {
         trigger =
             triggerAgain(
-                store, spec, last.get(id), heldNow.contains(id), current.contains(id));
+                store,
+                spec,
+                last.get(id),
+                heldNow.contains(id),
+                enterAsked.containsKey(id),
+                current.contains(id));
         if (trigger == AS_IS) continue;
       } else if (!current.contains(id)) {
         trigger = 0;
@@ -1176,6 +1222,7 @@ final class GeofenceBackend {
       }
     }
     if (lastChanged) store.putLastTransitions(last);
+    if (enterAskedChanged) store.putEnterAsked(enterAsked);
     List<Geofence> boundary = new ArrayList<>();
     if (selection.boundary != null) {
       Rotation.Boundary b = selection.boundary;
@@ -1660,7 +1707,6 @@ final class GeofenceBackend {
         heldBackLast.remove(spec.id);
       }
       last.put(spec.id, transition);
-      if (isInside(transition)) store.putEnterAsked(spec.id, null);
       if (spec.reports(transition)) report.add(spec);
     }
     if (heldChanged) store.putHeldExits(held);

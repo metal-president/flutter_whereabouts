@@ -63,10 +63,8 @@ final class GeofenceStore {
     if (held.retainAll(geofences.keySet())) putHeldExits(held);
     Set<String> leftOut = leftOut();
     if (leftOut.retainAll(geofences.keySet())) putLeftOut(leftOut);
-    for (Iterator<String> it = object("enterAsked").keys(); it.hasNext(); ) {
-      String id = it.next();
-      if (!geofences.containsKey(id)) putEnterAsked(id, null);
-    }
+    Map<String, Long> enterAsked = enterAsked();
+    if (enterAsked.keySet().retainAll(geofences.keySet())) putEnterAsked(enterAsked);
     Map<String, String> last = lastTransitions();
     if (last.keySet().retainAll(geofences.keySet())) putLastTransitions(last);
     JSONObject asked = askedAgain();
@@ -110,7 +108,8 @@ final class GeofenceStore {
   }
 
   /**
-   * The geofences that the nearest rotation left out, each until it is
+   * The geofences that the nearest rotation left out while the device was
+   * outside, or with an initial trigger to come, each until it is
    * registered. (Empty after an update from a version that did not store
    * them.)
    */
@@ -120,30 +119,32 @@ final class GeofenceStore {
   }
 
   /**
-   * When geofence {@code id}, left out until then, was registered to ask
-   * for its enter (time since the device started), or a time long ago.
+   * The geofences registered to ask for their enter while the device was not
+   * known to be inside since, so an enter that comes is to be reported. By
+   * id, when that was (time since the device started; a time long ago if that
+   * was before it restarted).
    */
-  long enterAsked(@NonNull String id) {
-    if (prefs.getInt("enterAskedBoot", 0) != bootCount) return Integer.MIN_VALUE;
-    return object("enterAsked").optLong(id, Integer.MIN_VALUE);
+  @NonNull
+  Map<String, Long> enterAsked() {
+    boolean isKnown = prefs.getInt("enterAskedBoot", 0) == bootCount;
+    JSONObject asked = object("enterAsked");
+    Map<String, Long> result = new LinkedHashMap<>();
+    for (Iterator<String> it = asked.keys(); it.hasNext(); ) {
+      String id = it.next();
+      result.put(id, isKnown ? asked.optLong(id, LONG_AGO) : LONG_AGO);
+    }
+    return result;
   }
 
-  /** Stores {@link #enterAsked}, or forgets it when {@code time} is null: it came. */
-  void putEnterAsked(@NonNull String id, @Nullable Long time) {
-    boolean isKnown = prefs.getInt("enterAskedBoot", 0) == bootCount;
-    JSONObject asked = isKnown ? object("enterAsked") : new JSONObject();
-    if (time == null && !asked.has(id)) return;
-    try {
-      asked.put(id, time);
-    } catch (JSONException ignored) {
-      // Only thrown for invalid numbers.
-    }
+  void putEnterAsked(@NonNull Map<String, Long> asked) {
     prefs
         .edit()
-        .putString("enterAsked", asked.toString())
+        .putString("enterAsked", new JSONObject(asked).toString())
         .putInt("enterAskedBoot", bootCount)
         .apply();
   }
+
+  private static final long LONG_AGO = Integer.MIN_VALUE;
 
   @NonNull
   private JSONObject object(@NonNull String key) {
@@ -207,7 +208,12 @@ final class GeofenceStore {
     }
   }
 
+  /** Stores {@link #lastTransitions}; no enter is asked for any more of those inside. */
   void putLastTransitions(@NonNull Map<String, String> transitions) {
+    Map<String, Long> asked = enterAsked();
+    if (asked.keySet().removeIf(id -> !"exit".equals(transitions.getOrDefault(id, "exit")))) {
+      putEnterAsked(asked);
+    }
     prefs.edit().putString("lastTransitions", new JSONObject(transitions).toString()).apply();
   }
 
