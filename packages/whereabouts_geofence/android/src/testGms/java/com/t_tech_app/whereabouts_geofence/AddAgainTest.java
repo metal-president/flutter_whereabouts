@@ -1343,6 +1343,33 @@ public class AddAgainTest {
   }
 
   @Test
+  public void aFailedReplacementAfterAnUpdateAsksForNothing() throws Exception {
+    add(spec("a"));
+    enter("a");
+    // Not stored by the version before.
+    store.putLastTransitions(Map.of());
+    refused.add("b");
+    assertEquals(FAILED, add(larger("a"), spec("b")));
+    assertEquals("a", log.get(log.size() - 1));
+  }
+
+  @Test
+  public void anExitOfAFailedReplacementDoesNotEndTheQuestionForTheEnter() throws Exception {
+    add(spec("a"));
+    slow = true;
+    refused.add("b");
+    List<Integer> result =
+        add(GeofenceSpec.parse(json("a").put("radius", 100.0)), spec("b"));
+    // The system has it, and reports its exit, before it answers.
+    system.put("a", asked.get("a"));
+    exit("a");
+    slow = false;
+    answer();
+    assertEquals(FAILED, result);
+    assertEquals("a:enter,dwell", log.get(log.size() - 1));
+  }
+
+  @Test
   public void aFailedAddThatMadeRoomBeforeTheInitialEnterAsksForItAgain() throws Exception {
     store.putRotation(Rotation.NEAREST);
     position = at(0, 5);

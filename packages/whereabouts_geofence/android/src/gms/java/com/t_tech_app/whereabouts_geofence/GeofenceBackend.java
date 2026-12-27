@@ -150,6 +150,12 @@ final class GeofenceBackend {
    */
   private static final Map<String, Long> asIsUntil = new HashMap<>();
 
+  /**
+   * The geofences that this process registered with {@link #INITIAL}, and of
+   * which nothing came since.
+   */
+  private static final Set<String> unanswered = new HashSet<>();
+
   /** A running check of an exit. */
   private static final class Check {
     /** The {@link #content} of the geofence it checks. */
@@ -176,6 +182,7 @@ final class GeofenceBackend {
       asIsUntil.remove(id);
       heldBackLast.remove(id);
       watching.remove(watchId(id));
+      unanswered.remove(id);
     }
   }
 
@@ -290,6 +297,9 @@ final class GeofenceBackend {
     /** The last transitions before. */
     @NonNull final Map<String, String> last;
 
+    /** {@link GeofenceBackend#unanswered} before. */
+    final Set<String> unanswered = new HashSet<>(GeofenceBackend.unanswered);
+
     /** Those whose enter was asked for before, and when. */
     @NonNull final Map<String, Long> enterAsked;
 
@@ -370,6 +380,7 @@ final class GeofenceBackend {
         contents.put(id, generation);
         asIsUntil.remove(id);
         heldBackLast.remove(id);
+        unanswered.remove(id);
         fresh.add(id);
       }
     }
@@ -497,6 +508,7 @@ final class GeofenceBackend {
     store.putLastTransitions(last);
     Map<String, Long> enterAsked = store.enterAsked();
     for (String id : replaced) {
+      unanswered.remove(id);
       Long asked = added.enterAsked.get(id);
       if (asked == null || isInside(came.get(id))) {
         enterAsked.remove(id);
@@ -505,11 +517,12 @@ final class GeofenceBackend {
       }
     }
     // Registered again as they were: without an initial trigger, since
-    // nothing changed for them, unless their enter is still to come.
+    // nothing changed for them, unless their enter is still to come. (An exit
+    // does not answer that: it may be of the region that failed.)
     Set<String> restored = new HashSet<>(replaced);
     restored.addAll(unregistered);
     for (String id : restored) {
-      if (now.get(id).initialTrigger && !added.last.containsKey(id) && !came.containsKey(id)) {
+      if (added.unanswered.contains(id) && !isInside(came.get(id))) {
         enterAsked.put(id, SystemClock.elapsedRealtime());
       }
     }
@@ -1207,6 +1220,8 @@ final class GeofenceBackend {
       } else {
         continue;
       }
+      // Before the system answers: the enter may come first.
+      if (trigger == INITIAL) unanswered.add(id);
       groups.computeIfAbsent(trigger, t -> new ArrayList<>()).add(build(spec));
     }
     List<Geofence> watch = new ArrayList<>();
@@ -1646,6 +1661,7 @@ final class GeofenceBackend {
       GeofenceSpec watch = watches.get(g.getRequestId());
       GeofenceSpec spec = watch != null ? watch : stored.get(g.getRequestId());
       if (spec == null) continue;
+      unanswered.remove(spec.id);
       if (watch != null) {
         watching.remove(g.getRequestId());
         HeldBack before = heldBackLast.get(spec.id);

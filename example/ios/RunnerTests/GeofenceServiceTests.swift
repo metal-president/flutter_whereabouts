@@ -724,6 +724,25 @@ final class GeofenceServiceTests: XCTestCase {
     }
   }
 
+  func testAnExitOfAFailedReplacementDoesNotLoseTheEnter() throws {
+    // 150 m from the center.
+    phone.latitude = 35.00135
+    startApp()
+    phone.refused = ["n0"]
+    let adds = try [
+      [geofence("home", 35, radius: 300)],
+      [geofence("home", 35, radius: 100), geofence("n0", 36)],
+    ].map { String(data: try JSONSerialization.data(withJSONObject: $0), encoding: .utf8)! }
+    onThread { [self] in
+      for json in adds { service.add(json, port) }
+      // The exit of the smaller one comes before the other one fails.
+      let home = phone.regions.values.first { $0.identifier.hasSuffix(".home") }!
+      service.locationManager(manager, didExitRegion: home)
+    }
+    answer()
+    XCTAssertEqual(events(), ["exit home", "enter home"])
+  }
+
   func testAFailedAddThatStopsAGeofenceBeforeItsStateDoesNotLoseTheEnter() throws {
     startApp()
     phone.refused = ["n0"]

@@ -1561,8 +1561,10 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     if let reported = new.reported {
       // For another region, nothing is known then.
       result.spec?.reported = same(old.region, new.region) ? reported : nil
-      result.isAsked = false
       if reported == "enter" { result.isLeftOut = false }
+      // An exit does not answer whether the device is inside: that of another
+      // region says nothing about this one.
+      if reported == "enter" || old.reported == "enter" { result.isAsked = false }
     }
     if result.spec?.reported == "exit" { result.isHeld = false }
     return result
