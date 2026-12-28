@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show PluginUtilities;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -185,6 +186,147 @@ void main() {
     await _settle();
     expect(_handled, ['top a']);
     await sub.cancel();
+  });
+
+  group('when the stored handler is not found', () {
+    /// Runs [body] and returns what was reported.
+    Future<List<FlutterErrorDetails>> reports(
+      Future<void> Function() body,
+    ) async {
+      final errors = <FlutterErrorDetails>[];
+      final before = FlutterError.onError;
+      FlutterError.onError = errors.add;
+      try {
+        await body();
+      } finally {
+        FlutterError.onError = before;
+      }
+      return errors;
+    }
+
+    // Of a function that no longer exists.
+    setUp(() => bridge.handler = 987654321);
+
+    test('the events still go to the listeners in the app', () async {
+      final events = <String>[];
+      final sub = platform.events.listen((e) => events.add(e.id));
+      final errors = await reports(() async {
+        bridge
+          ..send(1, 'a')
+          ..send(2, 'b');
+        await pumpEventQueue();
+      });
+      expect(events, ['a', 'b']);
+      expect(bridge.log, ['start headless: false', 'ack 1', 'ack 2']);
+      expect('${errors.single.exception}', contains('was not found'));
+      await sub.cancel();
+    });
+
+    test('a handler that the app sets handles the next events', () async {
+      final sub = platform.events.listen((_) {});
+      await reports(() async {
+        bridge.send(1, 'a');
+        await pumpEventQueue();
+        await platform.setBackgroundHandler(_topLevelHandler);
+        bridge.send(2, 'b');
+        await pumpEventQueue();
+      });
+      expect(_handled, ['top b']);
+      await sub.cancel();
+    });
+
+    test(
+      'a handler set before the app listens gets the waiting events too',
+      () async {
+        final events = <String>[];
+        await platform.setBackgroundHandler(_topLevelHandler);
+        final sub = platform.events.listen((e) => events.add(e.id));
+        final errors = await reports(() async {
+          bridge.send(1, 'a');
+          await pumpEventQueue();
+        });
+        expect(_handled, ['top a']);
+        expect(events, ['a']);
+        expect(errors, isEmpty);
+        await sub.cancel();
+      },
+    );
+
+    test('a handler that the app sets during the lookup is called', () async {
+      final sub = platform.events.listen((_) {});
+      await reports(() async {
+        bridge.send(1, 'a');
+        await Future<void>.value();
+        await platform.setBackgroundHandler(_topLevelHandler);
+        await pumpEventQueue();
+      });
+      expect(_handled, ['top a']);
+      await sub.cancel();
+    });
+
+    for (final (name, next, handled) in [
+      ('replaces', _topLevelHandler, ['top a']),
+      ('removes', null, <String>[]),
+    ]) {
+      test('the stored handler is not called when the app $name it during the '
+          'lookup', () async {
+        bridge.handler = PluginUtilities.getCallbackHandle(_failingHandler)!
+            .toRawHandle();
+        final events = <String>[];
+        final sub = platform.events.listen((e) => events.add(e.id));
+        final errors = await reports(() async {
+          bridge.send(1, 'a');
+          await Future<void>.value();
+          await platform.setBackgroundHandler(next);
+          await pumpEventQueue();
+        });
+        expect(errors, isEmpty);
+        expect(events, ['a']);
+        expect(_handled, handled);
+        await sub.cancel();
+      });
+    }
+
+    test('an event is not handled twice when the app listens again during the '
+        'lookup', () async {
+      final events = <String>[];
+      final sub = platform.events.listen((_) {});
+      await reports(() async {
+        bridge.send(1, 'a');
+        await Future<void>.value();
+        await sub.cancel();
+        platform.events.listen((e) => events.add(e.id));
+        // As the bridge does for a new receiver.
+        bridge.send(1, 'a');
+        await pumpEventQueue();
+      });
+      expect(events, ['a']);
+      expect(bridge.log.where((l) => l.startsWith('ack')), ['ack 1']);
+    });
+
+    test('the background isolate keeps the events and ends', () async {
+      platform.runInBackground();
+      final errors = await reports(() async {
+        bridge
+          ..send(1, 'a')
+          ..send(2, 'b');
+        await pumpEventQueue();
+      });
+      expect(bridge.log, ['start headless: true', 'stop']);
+      expect('${errors.single.exception}', contains('was not found'));
+    });
+
+    test('the background isolate keeps the events when the app removes the '
+        'handler', () async {
+      platform.runInBackground();
+      bridge.handler = 0;
+      final errors = await reports(() async {
+        bridge.send(1, 'a');
+        await pumpEventQueue();
+      });
+      expect(bridge.log, ['start headless: true', 'stop']);
+      expect(errors, isEmpty);
+    });
   });
 
   test('a failing handler still acknowledges the event', () async {

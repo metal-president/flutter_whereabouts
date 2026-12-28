@@ -184,9 +184,16 @@ The handler:
   positions out of the exceptions: that of an HTTP request, for example,
   can contain its URL.
 
-Call `setBackgroundHandler` every time the app starts. Events that came
-while no handler was set wait for the first listener of
-`Geofencing.events`.
+Call `setBackgroundHandler` every time the app starts, before you listen to
+`Geofencing.events`, and with `null` when the app does not use a handler any
+more. Events that come without a handler wait for one, or for the first
+listener of `Geofencing.events`: a handler set after that does not get them.
+The call with `null` does not clear them.
+
+When an update of the app renames the handler, moves it to another file or
+removes it, the stored one is not found until the app has started once and
+made that call. Events that come before wait in the same way, and
+`FlutterError.onError` gets an error.
 
 On iOS, plugins with platform channels used by the background handler need
 to be registered with the background engine. Add to

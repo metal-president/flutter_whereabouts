@@ -99,7 +99,8 @@ abstract final class Geofencing {
   ///
   /// Events that came while nothing could handle them (no listener and no
   /// handler) are delivered to the first listener, so they can be late:
-  /// check [GeofenceEvent.timestamp].
+  /// check [GeofenceEvent.timestamp]. A handler set after that does not get
+  /// them: call [setBackgroundHandler] first.
   ///
   /// Each event goes to one isolate: when the app's isolate is listening or
   /// has a handler, events come here; otherwise they go to the background
@@ -117,7 +118,11 @@ abstract final class Geofencing {
   /// fails, or about 25 seconds have passed): if the app is ended before
   /// that, the event comes again.
   ///
-  /// Call it every time the app starts, for example in `main`.
+  /// Call it every time the app starts, before listening to [events], for
+  /// example in `main`: after an update of the app that renamed or moved
+  /// [handler], it is not found before that, and the events wait for this
+  /// call or the first listener. Call it with null when the app does not use
+  /// a handler any more.
   ///
   /// Throws an [ArgumentError] if [handler] is not a top-level or static
   /// function.

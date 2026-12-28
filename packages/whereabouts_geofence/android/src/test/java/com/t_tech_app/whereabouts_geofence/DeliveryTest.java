@@ -149,6 +149,80 @@ public class DeliveryTest {
   }
 
   @Test
+  public void withoutItsHandlerTheBackgroundIsolateEndsAndTheEventsWait() throws Exception {
+    new GeofenceStore(context).putHandles(5, 6);
+    record("a");
+    Delivery.startReceiving(context, 3, 30, true, new Messages());
+    // It did not find the handler.
+    Delivery.stopReceiving(context, 3);
+    assertEquals(1, background.stops);
+    record("b");
+    assertEquals(1, background.starts);
+    Messages app = new Messages();
+    Delivery.startReceiving(context, 1, 10, false, app);
+    assertEquals(List.of("a", "b"), app.ids());
+    // Started again for a handler that the app sets.
+    Delivery.stopReceiving(context, 1);
+    assertEquals(1, background.starts);
+    new GeofenceStore(context).putHandles(5, 7);
+    Delivery.handlerChanged();
+    record("c");
+    assertEquals(2, background.starts);
+  }
+
+  @Test
+  public void aHandlerStoredWhileTheOldOneIsLookedUpIsNotMissing() throws Exception {
+    new GeofenceStore(context).putHandles(5, 6);
+    record("a");
+    Delivery.startReceiving(context, 3, 30, true, new Messages());
+    new GeofenceStore(context).putHandles(5, 7);
+    Delivery.handlerChanged();
+    Delivery.stopReceiving(context, 3);
+    assertEquals(2, background.starts);
+  }
+
+  @Test
+  public void theBroadcastStaysOpenWhenAnotherIsolateGetsTheEvents() throws Exception {
+    new GeofenceStore(context).putHandles(5, 6);
+    int[] finished = {0};
+    Delivery.record(context, events("a"), Delivery.hold(() -> finished[0]++));
+    Delivery.startReceiving(context, 3, 30, true, new Messages());
+    // The app starts meanwhile.
+    Messages app = new Messages();
+    Delivery.startReceiving(context, 1, 10, false, app);
+    Delivery.stopReceiving(context, 3);
+    assertEquals(List.of("a"), app.ids());
+    assertEquals(1, background.stops);
+    assertEquals(0, finished[0]);
+    Delivery.acknowledge(context, 1);
+    assertEquals(1, finished[0]);
+  }
+
+  @Test
+  public void theBroadcastEndsWhenNoneGetsTheEvents() throws Exception {
+    new GeofenceStore(context).putHandles(5, 6);
+    int[] finished = {0};
+    Delivery.record(context, events("a"), Delivery.hold(() -> finished[0]++));
+    Delivery.startReceiving(context, 3, 30, true, new Messages());
+    Delivery.stopReceiving(context, 3);
+    assertEquals(1, finished[0]);
+  }
+
+  @Test
+  public void aHandlerRemovedAndStoredAgainIsNotMissing() throws Exception {
+    new GeofenceStore(context).putHandles(5, 6);
+    record("a");
+    Delivery.startReceiving(context, 3, 30, true, new Messages());
+    // The isolate saw none, and stops.
+    new GeofenceStore(context).putHandles(0, 0);
+    Delivery.handlerChanged();
+    new GeofenceStore(context).putHandles(5, 6);
+    Delivery.handlerChanged();
+    Delivery.stopReceiving(context, 3);
+    assertEquals(2, background.starts);
+  }
+
+  @Test
   public void theBackgroundIsolateEndsAfterItsLifetime() throws Exception {
     new GeofenceStore(context).putHandles(5, 6);
     record("a");

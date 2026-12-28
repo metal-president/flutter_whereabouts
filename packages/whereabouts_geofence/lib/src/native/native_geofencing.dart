@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'dart:ui' show CallbackHandle, PluginUtilities;
+import 'dart:ui' show PluginUtilities;
 
 import 'package:flutter/foundation.dart';
 
 import '../exceptions.dart';
 import '../geofence.dart';
 import '../platform.dart';
+import 'callback_lookup.dart';
 import 'codec.dart';
 import 'dispatcher.dart';
 
@@ -27,6 +28,10 @@ abstract interface class GeofenceBridge {
 
   /// Stops sending events to [receiver]. Events it has not acknowledged go
   /// to another receiver.
+  ///
+  /// The background isolate only calls this when it has no handler: none is
+  /// stored any more, or the stored one is not found. The bridge ends it, and
+  /// starts none for that handler again while the process runs.
   void stopReceiving(int receiver);
 
   /// Marks the event [seq] as handled: the bridge forgets it.
@@ -57,7 +62,8 @@ enum BridgeRequest {
 /// listeners, a handler is set here, or it is the background isolate. Each
 /// event runs the handler (this isolate's, else the stored one), goes to
 /// [events] and is then acknowledged. Events are handled one at a time, in
-/// order.
+/// order. Without a handler, the background isolate stops receiving, and its
+/// events are kept.
 abstract base class NativeGeofencing extends GeofencingPlatform {
   /// Creates the platform.
   NativeGeofencing();
@@ -77,6 +83,10 @@ abstract base class NativeGeofencing extends GeofencingPlatform {
   bool _headless = false;
   int? _receiver;
   Future<void> _queue = Future.value();
+
+  /// The stored handle looked up last, and the handler found for it.
+  int _lookedUp = 0;
+  GeofenceHandler? _found;
 
   @override
   Future<GeofencingCapabilities> capabilities() async =>
@@ -181,10 +191,25 @@ abstract base class NativeGeofencing extends GeofencingPlatform {
     final receiver = _receiver;
     _queue = _queue.then((_) async {
       try {
+        // Before anything else: the app may change the handler and the
+        // listeners during the lookup.
+        while (_handler == null && bridge.handlerHandle() != _lookedUp) {
+          await _lookUp(bridge.handlerHandle());
+        }
         // Stopped meanwhile: the bridge sends the event elsewhere.
         if (_receiver != receiver || receiver == null) return;
         final (:seq, :event) = decodeEvent(json);
-        if (event != null) await _handle(event);
+        if (event != null) {
+          final handler = _handler ?? _found;
+          if (handler == null && _headless) {
+            // The event is kept for the next handler or listener.
+            _headless = false;
+            _receiver = null;
+            bridge.stopReceiving(receiver);
+            return;
+          }
+          await _handle(event, handler);
+        }
         if (seq != null && _receiver == receiver) bridge.acknowledge(seq);
       } catch (error, stack) {
         // One event failing does not stop the next ones.
@@ -193,8 +218,7 @@ abstract base class NativeGeofencing extends GeofencingPlatform {
     });
   }
 
-  Future<void> _handle(GeofenceEvent event) async {
-    final handler = _handler ?? _storedHandler();
+  Future<void> _handle(GeofenceEvent event, GeofenceHandler? handler) async {
     if (handler != null) {
       try {
         await Future.sync(() => handler(event)).timeout(handlerTimeout);
@@ -223,12 +247,22 @@ abstract base class NativeGeofencing extends GeofencingPlatform {
     }
   }
 
-  GeofenceHandler? _storedHandler() {
-    final raw = bridge.handlerHandle();
-    if (raw == 0) return null;
-    final function = PluginUtilities.getCallbackFromHandle(
-      CallbackHandle.fromRawHandle(raw),
+  /// Looks for the stored handler with the callback handle [handle], 0 for
+  /// none. It is not found when an update of the app renamed or moved it.
+  Future<void> _lookUp(int handle) async {
+    final function = handle == 0 ? null : await lookUpCallback(handle);
+    _lookedUp = handle;
+    _found = function is GeofenceHandler ? function : null;
+    if (handle == 0 || _found != null) return;
+    _report(
+      StateError(
+        'The handler of Geofencing.setBackgroundHandler was not found: was it '
+        'renamed or moved in an update of the app? Call setBackgroundHandler '
+        'every time the app starts, with null when the app does not use it any '
+        'more.',
+      ),
+      StackTrace.current,
+      'while looking for the handler of the geofence events',
     );
-    return function is GeofenceHandler ? function : null;
   }
 }

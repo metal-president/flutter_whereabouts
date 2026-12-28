@@ -509,6 +509,67 @@ final class GeofenceServiceTests: XCTestCase {
     XCTAssertEqual(events().sorted(), ["enter f25", "exit home"])
   }
 
+  func testWithoutItsHandlerTheBackgroundIsolateEndsAndTheEventsWait() throws {
+    let hooks = (WhereaboutsGeofenceBridge.startBackground, WhereaboutsGeofenceBridge.stopBackground)
+    defer {
+      (WhereaboutsGeofenceBridge.startBackground, WhereaboutsGeofenceBridge.stopBackground) = hooks
+    }
+    var starts = 0
+    var stops = 0
+    WhereaboutsGeofenceBridge.startBackground = { _ in
+      starts += 1
+      return true
+    }
+    WhereaboutsGeofenceBridge.stopBackground = { stops += 1 }
+    func settle() {
+      let done = expectation(description: "main")
+      DispatchQueue.main.async { done.fulfill() }
+      wait(for: [done], timeout: 5)
+    }
+
+    startApp()
+    try add([geofence("home", 35)])
+    XCTAssertEqual(events(), ["enter home"])
+    onThread { [self] in
+      service.storeHandles(dispatcher: 5, handler: 6)
+      service.stopReceiving(1)
+    }
+    move(to: 35.1)
+    settle()
+    XCTAssertEqual(starts, 1)
+    onThread { [self] in
+      service.startReceiving(2, engine: 2, headless: true, port: port)
+      // It did not find the handler.
+      service.stopReceiving(2)
+    }
+    settle()
+    XCTAssertEqual(stops, 1)
+    // Sent to it, and not handled.
+    seen = posted.count
+    move(to: 35)
+    settle()
+    XCTAssertEqual(starts, 1)
+    // The app gets both. Started again for a handler that it sets.
+    onThread { [self] in service.startReceiving(3, engine: 3, headless: false, port: port) }
+    XCTAssertEqual(events(), ["exit home", "enter home"])
+    onThread { [self] in
+      service.storeHandles(dispatcher: 5, handler: 7)
+      service.stopReceiving(3)
+    }
+    move(to: 35.1)
+    settle()
+    XCTAssertEqual(starts, 2)
+    // Removed, seen as none by the isolate, and stored again.
+    onThread { [self] in
+      service.startReceiving(4, engine: 4, headless: true, port: port)
+      service.storeHandles(dispatcher: 0, handler: 0)
+      service.storeHandles(dispatcher: 5, handler: 7)
+      service.stopReceiving(4)
+    }
+    settle()
+    XCTAssertEqual(starts, 3)
+  }
+
   func testATransitionThatStartsTheAppAndIsReportedAgainComesOnce() throws {
     startApp()
     try add([geofence("home", 35)])

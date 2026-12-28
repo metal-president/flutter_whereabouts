@@ -255,9 +255,13 @@ public final class WhereaboutsGeofenceBridge {
 
   /** Stores the callback handles of the Dart dispatcher and handler; 0 and 0 clear them. */
   public static void storeHandles(long dispatcher, long handler) {
+    Context c = context;
+    if (c == null) return;
+    // Before this returns: handlerHandle reads it from the same isolate.
+    new GeofenceStore(c).putHandles(dispatcher, handler);
     // No delivery here: the isolate that set the handler starts receiving
     // right after, and the events go to it.
-    MAIN.post(() -> new GeofenceStore(context).putHandles(dispatcher, handler));
+    MAIN.post(Delivery::handlerChanged);
   }
 
   /** The stored handler's callback handle, or 0. */

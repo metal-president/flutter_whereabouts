@@ -181,4 +181,12 @@ public class BridgeTest {
     shadowOf(Looper.getMainLooper()).idle();
     assertEquals(4, WhereaboutsGeofenceBridge.handlerHandle());
   }
+
+  @Test
+  public void aStoredHandlerIsReadBackAtOnce() {
+    WhereaboutsGeofenceBridge.storeHandles(5, 6);
+    assertEquals(6, WhereaboutsGeofenceBridge.handlerHandle());
+    WhereaboutsGeofenceBridge.storeHandles(0, 0);
+    assertEquals(0, WhereaboutsGeofenceBridge.handlerHandle());
+  }
 }

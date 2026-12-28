@@ -155,7 +155,8 @@ public final class WhereaboutsGeofenceBridge: NSObject {
   }
 
   /// Stops sending events to [receiver]; the events it has not acknowledged
-  /// go to another receiver.
+  /// go to another receiver. From the background isolate: it did not find the
+  /// stored handler, so it is ended.
   @objc public static func stopReceiving(_ receiver: Int) {
     GeofenceThread.shared.run { GeofenceService.shared.stopReceiving(receiver) }
   }
@@ -843,6 +844,11 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   /// of the region then, and whether iOS told at once that the device left it.
   private var heldLast: [String: (time: Date, radius: Double, left: Bool)] = [:]
   private var backgroundRunning = false
+  /// The stored handler when the background isolate was started (0 once the
+  /// app stores one, or none), and the one that it did not find: in an update
+  /// of the app, it was renamed or moved.
+  private var backgroundHandler: Int64 = 0
+  private var missingHandler: Int64 = 0
   private var backgroundTimer: Timer?
   /// Whether the app has just been opened and its isolate may start receiving.
   private var waitsForApp = false
@@ -1676,6 +1682,8 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   func storeHandles(dispatcher: Int64, handler: Int64) {
     store.dispatcher = dispatcher
     store.handler = handler
+    backgroundHandler = 0
+    missingHandler = 0
     store.save()
     // No delivery here: the isolate that set the handler starts receiving
     // right after, and the events go to it.
@@ -1691,8 +1699,14 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   }
 
   func stopReceiving(_ id: Int) {
-    guard receivers.removeValue(forKey: id) != nil else { return }
+    guard let receiver = receivers.removeValue(forKey: id) else { return }
     inflight = inflight.filter { $0.value != id }
+    if receiver.headless {
+      // It did not find the handler. Not started for it again: the events wait
+      // for the app.
+      missingHandler = backgroundHandler
+      endBackground()
+    }
     deliver()
   }
 
@@ -1729,7 +1743,10 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
       ($0.headless ? 0 : 1, $0.order) < ($1.headless ? 0 : 1, $1.order)
     }
     guard let target else {
-      if store.dispatcher != 0 && !backgroundRunning && !waitsForApp { beginBackground() }
+      let isMissing = missingHandler != 0 && missingHandler == store.handler
+      if store.dispatcher != 0 && !isMissing && !backgroundRunning && !waitsForApp {
+        beginBackground()
+      }
       return
     }
     for event in waiting {
@@ -1741,6 +1758,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
 
   private func beginBackground() {
     backgroundRunning = true
+    backgroundHandler = store.handler
     let dispatcher = store.dispatcher
     backgroundTimer?.invalidate()
     backgroundTimer = GeofenceThread.shared.after(GeofenceService.backgroundLifetime) {
