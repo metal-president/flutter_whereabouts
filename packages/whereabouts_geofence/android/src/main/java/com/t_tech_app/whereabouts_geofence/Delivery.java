@@ -146,6 +146,15 @@ final class Delivery {
   private static final List<Hold> held = new ArrayList<>();
   private static boolean backgroundRunning;
 
+  /**
+   * The stored handler when the background isolate was started (0 once the
+   * app stores one, or none), and the one that it did not find: in an update
+   * of the app, it was renamed or moved.
+   */
+  private static long backgroundHandler;
+
+  private static long missingHandler;
+
   private static final Runnable endBackground = Delivery::endBackground;
 
   /**
@@ -173,9 +182,20 @@ final class Delivery {
     deliver(context);
   }
 
+  /**
+   * Stops sending events to the receiver {@code id}. From the background
+   * isolate: it did not find the stored handler, so it is ended.
+   */
   static void stopReceiving(@Nullable Context context, long id) {
-    if (receivers.remove(id) == null) return;
+    Receiver receiver = receivers.remove(id);
+    if (receiver == null) return;
     inflight.values().removeIf(r -> r == id);
+    if (receiver.headless) {
+      // Not started for that handler again: the events wait for the app.
+      missingHandler = backgroundHandler;
+      // The broadcasts stay open if another isolate gets the events now.
+      stopBackground();
+    }
     deliver(context);
   }
 
@@ -190,6 +210,12 @@ final class Delivery {
       }
     }
     if (changed) deliver(context);
+  }
+
+  /** The app stored a handler, or none. */
+  static void handlerChanged() {
+    backgroundHandler = 0;
+    missingHandler = 0;
   }
 
   static void acknowledge(@Nullable Context context, long seq) {
@@ -215,7 +241,11 @@ final class Delivery {
     }
     if (target == null) {
       long dispatcher = store.dispatcher();
-      if (dispatcher != 0 && !backgroundRunning) beginBackground(context, dispatcher);
+      boolean missing = missingHandler != 0 && missingHandler == store.handler();
+      if (dispatcher != 0 && !missing && !backgroundRunning) {
+        backgroundHandler = store.handler();
+        beginBackground(context, dispatcher);
+      }
       if (!backgroundRunning) release();
       return;
     }
@@ -247,8 +277,13 @@ final class Delivery {
   }
 
   private static void endBackground() {
+    if (stopBackground()) release();
+  }
+
+  /** Returns whether it ran. */
+  private static boolean stopBackground() {
     WhereaboutsGeofenceBridge.MAIN.removeCallbacks(endBackground);
-    if (!backgroundRunning) return;
+    if (!backgroundRunning) return false;
     backgroundRunning = false;
     for (Iterator<Receiver> it = receivers.values().iterator(); it.hasNext(); ) {
       Receiver r = it.next();
@@ -258,7 +293,7 @@ final class Delivery {
       }
     }
     background.stop();
-    release();
+    return true;
   }
 
   /** Lets the held broadcasts end. */
@@ -277,6 +312,8 @@ final class Delivery {
     live.clear();
     held.clear();
     backgroundRunning = false;
+    backgroundHandler = 0;
+    missingHandler = 0;
     background = new BackgroundEngine();
   }
 }
