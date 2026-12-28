@@ -29,6 +29,8 @@ private final class Phone {
   var asked: [CLRegion] = []
   var time = Date(timeIntervalSince1970: 1_800_000_000)
   var latitude = 35.0
+  /// The geofences that iOS cannot start to monitor.
+  var refused: Set<String> = []
   /// Whether Core Location knows the position.
   var hasPosition = true
   var accuracy = 5.0
@@ -99,7 +101,7 @@ final class GeofenceServiceTests: XCTestCase {
   private func onThread(_ block: @escaping () -> Void) { GeofenceThread.shared.sync(block) }
 
   /// iOS starts the app in the background, with an isolate that listens.
-  private func startApp() {
+  private func startApp(answers: Bool = true) {
     onThread { [self] in
       checks = []
       service = GeofenceService(
@@ -113,6 +115,10 @@ final class GeofenceServiceTests: XCTestCase {
         requestPosition: { [self] _, _, done in checks.append(done) })
       service.launch(inBackground: true)
       service.startReceiving(1, engine: 1, headless: false, port: port)
+      if !answers {
+        phone.started = []
+        phone.asked = []
+      }
     }
     answer()
   }
@@ -126,6 +132,13 @@ final class GeofenceServiceTests: XCTestCase {
         let started = phone.started
         phone.started = []
         for region in started {
+          if phone.refused.contains(where: { region.identifier.hasSuffix("." + $0) }) {
+            phone.regions.removeValue(forKey: region.identifier)
+            service.locationManager(
+              manager, monitoringDidFailFor: region,
+              withError: CLError(.regionMonitoringFailure))
+            continue
+          }
           service.locationManager(manager, didStartMonitoringFor: region)
         }
         let asked = phone.asked
@@ -140,8 +153,10 @@ final class GeofenceServiceTests: XCTestCase {
   }
 
   /// Moves the phone [after] seconds; iOS tells what it left and entered,
-  /// [times] times.
-  private func move(to latitude: Double, after seconds: TimeInterval = 60, times: Int = 1) {
+  /// [times] times. When the app [isEnded], iOS starts it to tell that.
+  private func move(
+    to latitude: Double, after seconds: TimeInterval = 60, times: Int = 1, isEnded: Bool = false
+  ) {
     phone.time.addTimeInterval(seconds)
     phone.latitude = latitude
     var left: [CLRegion] = []
@@ -154,6 +169,7 @@ final class GeofenceServiceTests: XCTestCase {
       }
       phone.isInside[id] = isInside
     }
+    if isEnded { startApp() }
     for _ in 0..<times {
       onThread { [self] in
         for region in left { service.locationManager(manager, didExitRegion: region) }
@@ -189,22 +205,51 @@ final class GeofenceServiceTests: XCTestCase {
     answer()
   }
 
+  /// Core Location answers only the last one that waits.
+  private func answerLastCheck() {
+    onThread { [self] in checks.removeLast()(phone.location) }
+    answer()
+  }
+
   // MARK: What the app does
 
   private func add(_ geofences: [[String: Any]]) throws {
-    let data = try JSONSerialization.data(withJSONObject: geofences)
-    onThread { [self] in service.add(String(data: data, encoding: .utf8)!, port) }
+    try addTogether([geofences])
+  }
+
+  /// Several adds, none waiting for the one before. [between] runs after each
+  /// but the last, before iOS answers.
+  private func addTogether(_ adds: [[[String: Any]]], between: @escaping () -> Void = {}) throws {
+    let json = try adds.map {
+      String(data: try JSONSerialization.data(withJSONObject: $0), encoding: .utf8)!
+    }
+    onThread { [self] in
+      for (index, geofences) in json.enumerated() {
+        if index > 0 { between() }
+        service.add(geofences, port)
+      }
+    }
     answer()
   }
 
   private func geofence(
-    _ id: String, _ latitude: Double, check: [String: Any]? = nil
+    _ id: String, _ latitude: Double, radius: Double = 200, initialTrigger: Bool = true,
+    check: [String: Any]? = nil
   ) -> [String: Any] {
     [
-      "id": id, "latitude": latitude, "longitude": 139, "radius": 200, "enter": true,
-      "exit": true, "initialTrigger": true, "exitCheck": check ?? NSNull(),
+      "id": id, "latitude": latitude, "longitude": 139, "radius": radius, "enter": true,
+      "exit": true, "initialTrigger": initialTrigger, "exitCheck": check ?? NSNull(),
     ]
   }
+
+  /// [count] geofences around `home`: the device is farther inside the larger
+  /// ones, so the rotation prefers them.
+  private func around(_ name: String, _ count: Int, radius: Double) -> [[String: Any]] {
+    (0..<count).map { geofence("\(name)\($0)", 35, radius: radius) }
+  }
+
+  /// The events of [id] since the last call.
+  private func events(of id: String) -> [String] { events().filter { $0.hasSuffix(" " + id) } }
 
   /// The events since the last call, such as `exit home`. Each is handled.
   private func events() -> [String] { eventsWithTime().map(\.0) }
@@ -220,6 +265,11 @@ final class GeofenceServiceTests: XCTestCase {
       let millis = (event["timestamp"] as! NSNumber).doubleValue
       return ("\(event["transition"]!) \(event["id"]!)", Date(timeIntervalSince1970: millis / 1000))
     }
+  }
+
+  /// 30 geofences 1.1 km apart, more than iOS monitors: `home`, `f1`, ...
+  private var many: [[String: Any]] {
+    (0..<30).map { geofence($0 == 0 ? "home" : "f\($0)", 35 + Double($0) / 100) }
   }
 
   /// The device is in the geofence, restarts, and the app starts before the
@@ -443,11 +493,384 @@ final class GeofenceServiceTests: XCTestCase {
   }
 
   func testLeavingTheBoundaryBeforeTheUnlockChoosesAgain() throws {
-    let all = (0..<30).map { geofence($0 == 0 ? "home" : "f\($0)", 35 + Double($0) / 100) }
-    try startLocked(all)
+    try startLocked(many)
     move(to: 35.25)
     unlock()
     answerChecks()
     XCTAssertEqual(events().sorted(), ["enter f25", "exit home"])
+  }
+
+  func testEnteringAGeofenceLeftOutWhileTheAppIsEndedComes() throws {
+    startApp()
+    try add(many)
+    XCTAssertEqual(events(), ["enter home"])
+    move(to: 35.25, isEnded: true)
+    answerChecks()
+    XCTAssertEqual(events().sorted(), ["enter f25", "exit home"])
+    // Not again at the next start.
+    startApp()
+    answerChecks()
+    XCTAssertEqual(events(), [])
+  }
+
+  func testWhenTheAppEndsBeforeTheAnswerTheNextStartAsksAgain() throws {
+    startApp()
+    try add(many)
+    XCTAssertEqual(events(), ["enter home"])
+    // Opened by the user, and closed at once.
+    phone.latitude = 35.25
+    startApp(answers: false)
+    XCTAssertEqual(events(), [])
+    // iOS has the region: it is not started again, which could fail.
+    phone.refused = ["f25"]
+    startApp()
+    XCTAssertEqual(events(), ["enter f25"])
+    startApp()
+    XCTAssertEqual(events(), [])
+  }
+
+  func testAReplacementThatFailsDoesNotLoseTheEnter() throws {
+    startApp()
+    try add(many)
+    XCTAssertEqual(events(), ["enter home"])
+    phone.latitude = 35.25
+    startApp(answers: false)
+    phone.refused = ["other"]
+    try add([geofence("f25", 35.25, radius: 300), geofence("other", 35.25)])
+    // From the state of the new or the old one, but not of both.
+    XCTAssertEqual(events(of: "f25"), ["enter f25"])
+    startApp()
+    XCTAssertEqual(events(), [])
+  }
+
+  func testAReplacementThatFailsAfterTheEnterDoesNotReportItAgain() throws {
+    startApp()
+    try add(many)
+    XCTAssertEqual(events(), ["enter home"])
+    phone.latitude = 35.25
+    startApp(answers: false)
+    phone.refused = ["other"]
+    let json = String(
+      data: try JSONSerialization.data(withJSONObject: [
+        geofence("f25", 35.25, radius: 300), geofence("other", 35.25),
+      ]), encoding: .utf8)!
+    onThread { [self] in
+      service.add(json, port)
+      // The answer for the new one comes before the other one fails.
+      let new = phone.started.first { $0.identifier.hasSuffix(".f25") }!
+      phone.started.removeAll { $0 === new }
+      service.locationManager(manager, didStartMonitoringFor: new)
+      service.locationManager(manager, didDetermineState: .inside, for: new)
+    }
+    answer()
+    XCTAssertEqual(events(of: "f25"), ["enter f25"])
+  }
+
+  func testAnExitThatComesAfterItWasLeftOutDoesNotLoseTheNextEnter() throws {
+    startApp()
+    try add(many)
+    XCTAssertEqual(events(), ["enter home"])
+    let home = try XCTUnwrap(phone.regions.values.first { $0.identifier.hasSuffix(".home") })
+    // The boundary's exit comes first.
+    phone.latitude = 35.25
+    onThread { [self] in
+      let boundary = CLCircularRegion(
+        center: home.center, radius: 1, identifier: Rotation.boundaryId)
+      service.locationManager(manager, didExitRegion: boundary)
+    }
+    answerChecks()
+    XCTAssertNil(phone.regions[home.identifier])
+    onThread { [self] in service.locationManager(manager, didExitRegion: home) }
+    XCTAssertEqual(events().sorted(), ["enter f25", "exit home"])
+    phone.latitude = 35
+    startApp()
+    XCTAssertEqual(events(), ["enter home"])
+  }
+
+  func testTwoAddsThatFailTogetherReportNothingTwice() throws {
+    startApp()
+    try add([geofence("home", 35)])
+    XCTAssertEqual(events(), ["enter home"])
+    phone.refused = ["n0"]
+    let nearer = around("n", 25, radius: 1000)
+    try addTogether([nearer, nearer])
+    XCTAssertEqual(events(of: "home"), [])
+    startApp()
+    XCTAssertEqual(events(of: "home"), [])
+  }
+
+  func testTwoFailedAddsThatBothLeaveAGeofenceOutReportNoEnter() throws {
+    startApp()
+    try add([geofence("home", 35, initialTrigger: false)])
+    phone.refused = ["n0", "m0"]
+    try addTogether([around("n", 25, radius: 1000), around("m", 25, radius: 1500)])
+    XCTAssertEqual(phone.regions.count, 1)
+    XCTAssertEqual(events(of: "home"), [])
+    startApp()
+    XCTAssertEqual(events(of: "home"), [])
+  }
+
+  func testAFailedAddThatFreesRegionsDuringAnotherReportsNoEnter() throws {
+    startApp()
+    try add([geofence("home", 35, initialTrigger: false)])
+    phone.refused = ["n0", "m0"]
+    // Only both together leave it out.
+    try addTogether([around("n", 10, radius: 1000), around("m", 15, radius: 1500)])
+    XCTAssertEqual(phone.regions.count, 1)
+    XCTAssertEqual(events(of: "home"), [])
+  }
+
+  func testAnExitHeldBackStaysSoAfterTwoFailedAdds() throws {
+    let check: [String: Any] = ["margin": 1000, "timeoutMillis": 20_000, "reportIfUnknown": false]
+    startApp()
+    onThread { [self] in service.setRotation("newest", port) }
+    try add([geofence("home", 35, check: check)])
+    // 500 m away: between the border and the margin.
+    move(to: 35.0063)
+    answerChecks()
+    XCTAssertEqual(events(), ["enter home"])
+    phone.refused = ["n0", "m0"]
+    try addTogether([around("n", 20, radius: 200), around("m", 20, radius: 200)])
+    // With the circle that tells when it goes on.
+    XCTAssertEqual(phone.regions.count, 2)
+    move(to: 35.1)
+    XCTAssertEqual(events(of: "home"), ["exit home"])
+  }
+
+  func testTwoFailedReplacementsDoNotLoseTheEnter() throws {
+    startApp()
+    try add(many)
+    XCTAssertEqual(events(), ["enter home"])
+    phone.latitude = 35.25
+    startApp(answers: false)
+    phone.refused = ["n0", "m0"]
+    try addTogether([
+      [geofence("f25", 35.25, radius: 300), geofence("n0", 35.25)],
+      [geofence("f25", 35.25, radius: 400), geofence("m0", 35.25)],
+    ])
+    XCTAssertEqual(events(of: "f25"), ["enter f25"])
+    startApp()
+    XCTAssertEqual(events(), [])
+  }
+
+  func testAnEnterDuringTwoFailedAddsIsNotReportedAgain() throws {
+    phone.latitude = 35.1
+    startApp()
+    try add([geofence("home", 35)])
+    phone.refused = ["n0", "m0"]
+    try addTogether([
+      [geofence("home", 35), geofence("n0", 36)],
+      [geofence("home", 35, radius: 300), geofence("m0", 36)],
+    ]) { [self] in
+      phone.latitude = 35
+      let home = phone.regions.values.first { $0.identifier.hasSuffix(".home") }!
+      service.locationManager(manager, didEnterRegion: home)
+    }
+    XCTAssertEqual(events(), ["enter home"])
+    try add([geofence("home", 35)])
+    XCTAssertEqual(events(), [])
+  }
+
+  func testAFailedReplacementBeforeTheInitialStateDoesNotLoseTheEnter() throws {
+    startApp()
+    phone.refused = ["n0"]
+    try addTogether([
+      [geofence("home", 35)], [geofence("home", 35, radius: 300), geofence("n0", 36)],
+    ]) { [self] in
+      // Started, but its state is not known yet.
+      service.locationManager(manager, didStartMonitoringFor: phone.started.removeFirst())
+      phone.asked = []
+    }
+    XCTAssertEqual(events(), ["enter home"])
+  }
+
+  func testAPositionFarOffDuringTheExitCheckReportsNoEnter() throws {
+    let check: [String: Any] = ["margin": 0, "timeoutMillis": 20_000, "reportIfUnknown": false]
+    startApp()
+    try add([geofence("home", 35, initialTrigger: false, check: check)] + many.dropFirst())
+    XCTAssertEqual(events(), [])
+    // Leaves `home` and the boundary; the boundary's position comes first.
+    phone.accuracy = 50_000
+    move(to: 35.25)
+    answerLastCheck()
+    XCTAssertNil(phone.regions.keys.first { $0.hasSuffix(".home") })
+    phone.accuracy = 5
+    move(to: 35, after: 5)
+    answerLastCheck()
+    XCTAssertNotNil(phone.regions.keys.first { $0.hasSuffix(".home") })
+    answerChecks()
+    XCTAssertEqual(events(of: "home"), [])
+    move(to: 35.1)
+    XCTAssertEqual(events(of: "home"), ["exit home"])
+  }
+
+  func testAStateAndAnEventDuringTheExitCheckReportNoEnter() throws {
+    let check: [String: Any] = ["margin": 0, "timeoutMillis": 20_000, "reportIfUnknown": false]
+    for isStateFirst in [true, false] {
+      setUp()
+      startApp()
+      try add([geofence("home", 35, initialTrigger: false, check: check)] + many.dropFirst())
+      phone.accuracy = 50_000
+      move(to: 35.25)
+      answerLastCheck()
+      phone.accuracy = 5
+      move(to: 35, after: 5)
+      onThread { [self] in checks.removeLast()(phone.location) }
+      let home = try XCTUnwrap(phone.regions.values.first { $0.identifier.hasSuffix(".home") })
+      if isStateFirst { answer() }
+      onThread { [self] in service.locationManager(manager, didEnterRegion: home) }
+      answer()
+      XCTAssertEqual(events(of: "home"), [])
+    }
+  }
+
+  func testAnExitOfAFailedReplacementDoesNotLoseTheEnter() throws {
+    // 150 m from the center.
+    phone.latitude = 35.00135
+    startApp()
+    phone.refused = ["n0"]
+    let adds = try [
+      [geofence("home", 35, radius: 300)],
+      [geofence("home", 35, radius: 100), geofence("n0", 36)],
+    ].map { String(data: try JSONSerialization.data(withJSONObject: $0), encoding: .utf8)! }
+    onThread { [self] in
+      for json in adds { service.add(json, port) }
+      // The exit of the smaller one comes before the other one fails.
+      let home = phone.regions.values.first { $0.identifier.hasSuffix(".home") }!
+      service.locationManager(manager, didExitRegion: home)
+    }
+    answer()
+    XCTAssertEqual(events(), ["exit home", "enter home"])
+  }
+
+  func testAFailedAddThatStopsAGeofenceBeforeItsStateDoesNotLoseTheEnter() throws {
+    startApp()
+    phone.refused = ["n0"]
+    try addTogether([[geofence("home", 35)], around("n", 25, radius: 1000)]) { [self] in
+      service.locationManager(manager, didStartMonitoringFor: phone.started.removeFirst())
+      phone.asked = []
+    }
+    XCTAssertEqual(events(of: "home"), ["enter home"])
+  }
+
+  func testAFailedReplacementKeepsAskingAfterAnExit() throws {
+    startApp()
+    try add([geofence("home", 35, initialTrigger: false)])
+    move(to: 35.1)
+    XCTAssertEqual(events(), ["exit home"])
+    // iOS lost the region, and the device came back.
+    phone.regions = [:]
+    phone.latitude = 35
+    phone.refused = ["n0"]
+    try addTogether([
+      [geofence("home", 35, initialTrigger: false)],
+      [geofence("home", 35, radius: 300, initialTrigger: false), geofence("n0", 36)],
+    ])
+    XCTAssertEqual(events(), ["enter home"])
+  }
+
+  func testAFailedReplacementKeepsAskingWhetherTheDeviceLeft() throws {
+    startApp()
+    try add([geofence("home", 35)])
+    XCTAssertEqual(events(), ["enter home"])
+    // iOS lost the region, and the device left.
+    phone.regions = [:]
+    phone.latitude = 35.1
+    phone.refused = ["n0"]
+    try addTogether([
+      [geofence("home", 35)], [geofence("home", 35, radius: 300), geofence("n0", 36)],
+    ])
+    XCTAssertEqual(events(), ["exit home"])
+  }
+
+  func testAnEnterDuringACheckAfterAnExitIsReportedOnce() throws {
+    let check: [String: Any] = ["margin": 0, "timeoutMillis": 20_000, "reportIfUnknown": false]
+    startApp()
+    try add([geofence("home", 35, check: check)] + many.dropFirst())
+    move(to: 35.01)
+    XCTAssertEqual(events(of: "home"), ["enter home", "exit home"])
+    let home = try XCTUnwrap(phone.regions.values.first { $0.identifier.hasSuffix(".home") })
+    // The exit once more, from an imprecise position far off.
+    phone.accuracy = 50_000
+    phone.time.addTimeInterval(600)
+    onThread { [self] in service.locationManager(manager, didExitRegion: home) }
+    move(to: 35.25)
+    answerLastCheck()
+    phone.accuracy = 5
+    move(to: 35, after: 5)
+    answerLastCheck()
+    onThread { [self] in service.locationManager(manager, didEnterRegion: home) }
+    XCTAssertEqual(events(of: "home"), ["enter home"])
+  }
+
+  func testLeftOutWithoutAPositionNothingIsReportedAtTheNextStart() throws {
+    phone.hasPosition = false
+    phone.latitude = 35.25
+    startApp()
+    try add((0..<30).map { geofence("f\($0)", 35 + Double($0) / 100, initialTrigger: false) })
+    phone.hasPosition = true
+    startApp()
+    XCTAssertEqual(events(), [])
+  }
+
+  func testLeftOutByAnOldPositionNothingIsReportedAtTheNextStart() throws {
+    startApp()
+    try add(many)
+    XCTAssertEqual(events(), ["enter home"])
+    phone.hasPosition = false
+    phone.latitude = 36
+    try add([geofence("far", 36, initialTrigger: false)])
+    phone.hasPosition = true
+    startApp()
+    XCTAssertNotNil(phone.regions.keys.first { $0.hasSuffix(".far") })
+    XCTAssertEqual(events(), [])
+  }
+
+  func testLeftOutWithoutAPositionTheInitialEnterComesAtTheNextStart() throws {
+    phone.hasPosition = false
+    phone.latitude = 35.25
+    startApp()
+    try add(many)
+    phone.hasPosition = true
+    startApp()
+    XCTAssertEqual(events(), ["enter f25"])
+  }
+
+  func testWhatAFailedAddMadeTheRotationLeaveOutIsNotReportedAgain() throws {
+    startApp()
+    try add([geofence("home", 35)])
+    XCTAssertEqual(events(), ["enter home"])
+    // All nearer: the device is at the center of them.
+    phone.refused = ["n0"]
+    try add(around("n", 25, radius: 1000))
+    XCTAssertEqual(events(of: "home"), [])
+    XCTAssertEqual(phone.regions.count, 1)
+    startApp()
+    XCTAssertEqual(events(), [])
+  }
+
+  func testARegionThatIosLostIsMonitoredAgainQuietly() throws {
+    startApp()
+    try add(many)
+    XCTAssertEqual(events(), ["enter home"])
+    let lost = try XCTUnwrap(phone.regions.keys.first { $0.hasSuffix("home") })
+    phone.regions.removeValue(forKey: lost)
+    startApp()
+    XCTAssertNotNil(phone.regions[lost])
+    XCTAssertEqual(events(), [])
+  }
+
+  func testTheFirstStartAfterAnUpdateReportsNothing() throws {
+    startApp()
+    try add(many)
+    XCTAssertEqual(events(), ["enter home"])
+    var state = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+    XCTAssertNotNil(state.removeValue(forKey: "leftOut"))
+    try JSONSerialization.data(withJSONObject: state).write(to: file)
+    // Opened by the user in a geofence left out before.
+    phone.latitude = 35.25
+    startApp()
+    XCTAssertEqual(events(), [])
   }
 }

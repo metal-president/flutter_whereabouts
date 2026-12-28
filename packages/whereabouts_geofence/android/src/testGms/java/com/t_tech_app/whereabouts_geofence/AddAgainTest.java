@@ -37,6 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -1045,6 +1046,398 @@ public class AddAgainTest {
     position = at(0, 5);
     add(near);
     assertTrue(log.contains("a:enter,dwell"));
+  }
+
+  /** "a" is left out by the rotation; then the device moves into it. */
+  private GeofenceSpec leaveOut() throws Exception {
+    store.putRotation(Rotation.NEAREST);
+    position = at(22_200, 5);
+    GeofenceSpec near = GeofenceSpec.parse(json("a").put("initialTrigger", false));
+    List<GeofenceSpec> all = far(GeofenceBackend.SYSTEM_LIMIT);
+    all.add(near);
+    add(all.toArray(new GeofenceSpec[0]));
+    assertFalse(system.containsKey("a"));
+    position = at(0, 5);
+    log.clear();
+    return near;
+  }
+
+  /** The app starts. */
+  private void start() {
+    GeofenceBackend.registerAgain(context, () -> {});
+    idle();
+  }
+
+  @Test
+  public void chosenByTheRotationWhenTheAppStartsItsEnterIsAskedFor() throws Exception {
+    leaveOut();
+    Set<String> before = store.monitored();
+    start();
+    assertTrue(log.contains("a:enter,dwell"));
+    // The others chosen before are registered again quietly.
+    Set<String> kept = store.monitored();
+    kept.retainAll(before);
+    assertFalse(kept.isEmpty());
+    for (String id : kept) assertTrue(log.contains(id));
+    assertEquals(List.of("a:enter"), enter("a"));
+    log.clear();
+    start();
+    assertTrue(log.contains("a"));
+  }
+
+  @Test
+  public void askedForWhenTheAppStartedTheEnterIsAskedForAgainByTheNextAdd() throws Exception {
+    GeofenceSpec near = leaveOut();
+    start();
+    log.clear();
+    add(near);
+    assertTrue(log.contains("a:enter,dwell"));
+    log.clear();
+    // The process started for the boot, then the app.
+    start();
+    assertTrue(log.contains("a:enter,dwell"));
+    assertEquals(List.of("a:enter"), enter("a"));
+    assertEquals(List.of(), enter("a"));
+  }
+
+  @Test
+  public void afterAnExitNoEnterIsAskedForWhenTheAppStarts() throws Exception {
+    // One geofence, never left out; its exit is asked for by the add.
+    position = at(0, 5);
+    add(spec("a"));
+    enter("a");
+    later();
+    add(spec("a"));
+    assertEquals(List.of("a:exit"), exit("a"));
+    log.clear();
+    start();
+    assertEquals(List.of("a"), log);
+    // Also not for one left out before whose enter came.
+    leaveOut();
+    start();
+    enter("a");
+    exit("a");
+    log.clear();
+    start();
+    assertTrue(log.contains("a"));
+  }
+
+  @Test
+  public void askedForAgainTheEnterIsReportedOnce() throws Exception {
+    leaveOut();
+    start();
+    sleep(GeofenceBackend.TWICE_MILLIS - 10_000);
+    start();
+    assertEquals(List.of("a:enter"), enter("a"));
+    sleep(20_000);
+    assertEquals(List.of(), enter("a"));
+  }
+
+  @Test
+  public void askedForWhenTheRegistrationsAreLostTheEnterIsAskedForAgain() throws Exception {
+    leaveOut();
+    start();
+    log.clear();
+    later();
+    store.markStale();
+    add(spec("b"));
+    assertTrue(log.contains("a:enter,dwell"));
+  }
+
+  @Test
+  public void askedForWhenAReplacementFailsTheEnterIsAskedForAgain() throws Exception {
+    leaveOut();
+    start();
+    refused.add("b");
+    log.clear();
+    assertEquals(FAILED, add(larger("a"), spec("b")));
+    log.removeIf(line -> !line.startsWith("a"));
+    assertEquals("a:enter,dwell", log.get(log.size() - 1));
+    assertEquals(List.of("a:enter"), enter("a"));
+  }
+
+  @Test
+  public void leftOutAnExitThatComesLateDoesNotEndIt() throws Exception {
+    store.putRotation(Rotation.NEAREST);
+    position = at(0, 5);
+    List<GeofenceSpec> all = far(GeofenceBackend.SYSTEM_LIMIT);
+    all.add(spec("a"));
+    add(all.toArray(new GeofenceSpec[0]));
+    enter("a");
+    Geofence registered = system.get("a");
+    // The boundary's exit comes first.
+    position = at(22_200, 5);
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, position, Rotation.BOUNDARY_ID);
+    assertFalse(system.containsKey("a"));
+    system.put("a", registered);
+    assertEquals(List.of("a:exit"), exit("a"));
+    system.remove("a");
+    // Back in it when the app starts.
+    position = at(0, 5);
+    log.clear();
+    start();
+    assertTrue(log.contains("a:enter,dwell"));
+  }
+
+  @Test
+  public void leftOutInsideItsExitIsAskedForByTheNextAdd() throws Exception {
+    store.putRotation(Rotation.NEAREST);
+    position = at(0, 5);
+    List<GeofenceSpec> all = far(GeofenceBackend.SYSTEM_LIMIT);
+    all.add(spec("a"));
+    add(all.toArray(new GeofenceSpec[0]));
+    enter("a");
+    // Its exit did not come (location was off).
+    position = at(22_200, 5);
+    start();
+    assertFalse(system.containsKey("a"));
+    position = at(1000, 5);
+    log.clear();
+    start();
+    assertTrue(log.contains("a"));
+    log.clear();
+    add(spec("a"));
+    assertTrue(log.contains("a:exit"));
+  }
+
+  @Test
+  public void outsideItIsNotAskedForAgainLater() throws Exception {
+    leaveOut();
+    start();
+    log.clear();
+    sleep(GeofenceBackend.TWICE_MILLIS);
+    start();
+    assertTrue(log.contains("a"));
+  }
+
+  @Test
+  public void whenRegisteringFailsTheEnterIsAskedForTheNextTime() throws Exception {
+    leaveOut();
+    refused.add("a");
+    start();
+    assertFalse(system.containsKey("a"));
+    refused.clear();
+    log.clear();
+    later();
+    start();
+    assertTrue(log.contains("a:enter,dwell"));
+  }
+
+  /** Far away, as an imprecise position says: the exits of "a" and of the boundary come. */
+  private List<String> farOffByMistake() {
+    position = at(22_200, 30_000);
+    List<String> events = transition(Geofence.GEOFENCE_TRANSITION_EXIT, position, "a");
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, position, Rotation.BOUNDARY_ID);
+    assertFalse(system.containsKey("a"));
+    // The new boundary is not around the device.
+    position = at(0, 5);
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, position, Rotation.BOUNDARY_ID);
+    assertTrue(system.containsKey("a"));
+    return events;
+  }
+
+  private void addWithOthers(GeofenceSpec spec) throws Exception {
+    store.putRotation(Rotation.NEAREST);
+    position = at(0, 5);
+    List<GeofenceSpec> all = far(GeofenceBackend.SYSTEM_LIMIT);
+    all.add(spec);
+    add(all.toArray(new GeofenceSpec[0]));
+  }
+
+  @Test
+  public void leftOutDuringTheExitCheckTheEnterAskedForIsNotReported() throws Exception {
+    addWithOthers(GeofenceSpec.parse(json("a").put("initialTrigger", false)));
+    List<String> events = farOffByMistake();
+    // The answer to the registration comes first.
+    assertEquals(List.of(), enter("a"));
+    fix(at(0, 5));
+    assertEquals(List.of(), events);
+    assertEquals(List.of("a:exit"), exit("a"));
+  }
+
+  @Test
+  public void leftOutDuringTheExitCheckTheExitIsHeldBack() throws Exception {
+    addWithOthers(GeofenceSpec.parse(json("a").put("initialTrigger", false)));
+    List<String> events = farOffByMistake();
+    // The check ends first.
+    fix(at(0, 5));
+    assertEquals(List.of(), events);
+    assertEquals(List.of(), enter("a"));
+    assertEquals(List.of("a:exit"), exit("a"));
+  }
+
+  @Test
+  public void askedForBeforeARestartOfTheDeviceTheNextAddAsksAgain() throws Exception {
+    GeofenceSpec near = leaveOut();
+    start();
+    ContentResolver resolver = context.getContentResolver();
+    Settings.Global.putInt(resolver, Settings.Global.BOOT_COUNT, 7);
+    later();
+    log.clear();
+    add(near);
+    assertTrue(log.contains("a:enter,dwell"));
+  }
+
+  @Test
+  public void replacedWhileItsEnterIsAskedForTheNewOneIsAskedForNothing() throws Exception {
+    leaveOut();
+    start();
+    GeofenceSpec larger =
+        GeofenceSpec.parse(json("a").put("radius", 300.0).put("initialTrigger", false));
+    add(larger);
+    later();
+    log.clear();
+    add(larger);
+    assertTrue(log.contains("a"));
+  }
+
+  @Test
+  public void leftOutWithoutAPositionNothingIsAskedForAtTheNextStart() throws Exception {
+    store.putRotation(Rotation.NEAREST);
+    List<GeofenceSpec> all = far(GeofenceBackend.SYSTEM_LIMIT);
+    all.add(GeofenceSpec.parse(json("a").put("initialTrigger", false)));
+    all.add(spec("b"));
+    add(all.toArray(new GeofenceSpec[0]));
+    assertFalse(system.containsKey("a"));
+    position = at(0, 5);
+    log.clear();
+    start();
+    assertTrue(log.contains("a"));
+    // Its initial enter is still to come.
+    assertTrue(log.contains("b:enter,dwell"));
+  }
+
+  @Test
+  public void leftOutByAnOldPositionNothingIsAskedForAtTheNextStart() throws Exception {
+    store.putRotation(Rotation.NEAREST);
+    position = at(22_200, 5);
+    add(far(GeofenceBackend.SYSTEM_LIMIT + 1).toArray(new GeofenceSpec[0]));
+    position = null;
+    add(GeofenceSpec.parse(json("a").put("initialTrigger", false)));
+    assertFalse(system.containsKey("a"));
+    position = at(0, 5);
+    log.clear();
+    start();
+    assertTrue(log.contains("a"));
+  }
+
+  @Test
+  public void chosenAgainInsideTheEnterIsAskedForAgainWhenTheAppStarts() throws Exception {
+    addWithOthers(spec("a"));
+    enter("a");
+    // Its exit does not come.
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(22_200, 5), Rotation.BOUNDARY_ID);
+    transition(Geofence.GEOFENCE_TRANSITION_EXIT, at(0, 5), Rotation.BOUNDARY_ID);
+    log.clear();
+    start();
+    assertTrue(log.contains("a:enter,dwell"));
+  }
+
+  @Test
+  public void aFailedReplacementBeforeTheInitialEnterAsksForItAgain() throws Exception {
+    add(spec("a"));
+    refused.add("b");
+    assertEquals(FAILED, add(larger("a"), spec("b")));
+    assertEquals("a:enter,dwell", log.get(log.size() - 1));
+    assertEquals(List.of("a:enter"), enter("a"));
+  }
+
+  @Test
+  public void aFailedReplacementAfterAnUpdateAsksForNothing() throws Exception {
+    add(spec("a"));
+    enter("a");
+    // Not stored by the version before.
+    store.putLastTransitions(Map.of());
+    refused.add("b");
+    assertEquals(FAILED, add(larger("a"), spec("b")));
+    assertEquals("a", log.get(log.size() - 1));
+  }
+
+  @Test
+  public void anExitOfAFailedReplacementDoesNotEndTheQuestionForTheEnter() throws Exception {
+    add(spec("a"));
+    slow = true;
+    refused.add("b");
+    List<Integer> result =
+        add(GeofenceSpec.parse(json("a").put("radius", 100.0)), spec("b"));
+    // The system has it, and reports its exit, before it answers.
+    system.put("a", asked.get("a"));
+    exit("a");
+    slow = false;
+    answer();
+    assertEquals(FAILED, result);
+    assertEquals("a:enter,dwell", log.get(log.size() - 1));
+  }
+
+  @Test
+  public void aFailedAddThatMadeRoomBeforeTheInitialEnterAsksForItAgain() throws Exception {
+    store.putRotation(Rotation.NEAREST);
+    position = at(0, 5);
+    add(spec("a"));
+    List<GeofenceSpec> nearer = new ArrayList<>();
+    for (int i = 0; i < GeofenceBackend.SYSTEM_LIMIT; i++) nearer.add(larger("n" + i));
+    refused.add("n0");
+    log.clear();
+    assertEquals(FAILED, add(nearer.toArray(new GeofenceSpec[0])));
+    assertTrue(log.contains("-a"));
+    assertTrue(log.contains("a:enter,dwell"));
+  }
+
+  @Test
+  public void leftOutAndReplacedByAnAddThatDidNotFinishNothingIsAskedFor() throws Exception {
+    leaveOut();
+    // The process ends before the position comes.
+    FusedLocationProviderClient never =
+        client(
+            FusedLocationProviderClient.class,
+            (name, args) -> new TaskCompletionSource<Location>().getTask());
+    Function<Context, FusedLocationProviderClient> positions = GeofenceBackend.positions;
+    GeofenceBackend.positions = c -> never;
+    add(GeofenceSpec.parse(json("a").put("radius", 300.0).put("initialTrigger", false)));
+    Serial.reset();
+    GeofenceBackend.positions = positions;
+    log.clear();
+    start();
+    assertTrue(log.contains("a"));
+  }
+
+  @Test
+  public void anAddThatDidNotFinishAsksForNothingWhenTheAppStarts() throws Exception {
+    position = at(0, 5);
+    // As when the process ends before the system answers.
+    store.putGeofences(Map.of("a", GeofenceSpec.parse(json("a").put("initialTrigger", false))));
+    start();
+    assertEquals(List.of("a"), log);
+  }
+
+  @Test
+  public void theFirstStartAfterAnUpdateAsksForNothing() throws Exception {
+    leaveOut();
+    // Not stored by the version before.
+    store.putLeftOut(Set.of());
+    start();
+    assertTrue(log.contains("a"));
+  }
+
+  @Test
+  public void whatAFailedAddMadeTheRotationLeaveOutIsNotAskedFor() throws Exception {
+    store.putRotation(Rotation.NEAREST);
+    position = at(0, 5);
+    add(spec("a"));
+    enter("a");
+    // The device is farther inside them than inside "a".
+    List<GeofenceSpec> nearer = new ArrayList<>();
+    for (int i = 0; i < GeofenceBackend.SYSTEM_LIMIT; i++) nearer.add(larger("n" + i));
+    refused.add("n0");
+    log.clear();
+    assertEquals(FAILED, add(nearer.toArray(new GeofenceSpec[0])));
+    assertTrue(log.contains("-a"));
+    assertTrue(log.contains("a"));
+    refused.clear();
+    log.clear();
+    later();
+    start();
+    assertEquals(List.of("a"), log);
   }
 
   @Test
