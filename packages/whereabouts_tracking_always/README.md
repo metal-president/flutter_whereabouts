@@ -468,6 +468,11 @@ The limits of whereabouts_tracking apply, and these:
 - The package monitors one region (150 m around the last position) to start
   the app again sooner. It counts toward the limit of 20 regions per app,
   which whereabouts_geofence and other packages share.
+- The package also monitors significant location changes. iOS keeps this
+  monitoring once for the whole app: when a watch or
+  `TrackingAlways.stop()` ends it, it also ends for the app's own code and
+  other packages, and when those stop it, it ends for the package. Start it
+  again where it is still needed.
 - App Review asks why the app needs location at all times: say so in the
   review notes and in the usage description.
 
