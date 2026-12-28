@@ -391,6 +391,8 @@ final class Sessions {
   private var entries: [SessionKey: Entry] = [:]
   private var nextOrder = 0
   private var tracker: Tracker?
+  /// Creates the manager of a session; tests replace it.
+  var makeManager: () -> CLLocationManager = { CLLocationManager() }
 
   /// The session that started last.
   private var newest: Entry? { entries.values.max { $0.order < $1.order } }
@@ -398,7 +400,7 @@ final class Sessions {
   var isRunning: Bool { !entries.isEmpty || tracker != nil }
 
   func start(key: SessionKey, config: TrackingConfig, port: SessionPort) {
-    let keeper = Keeper(config: config)
+    let keeper = Keeper(config: config, manager: makeManager())
     if let refused = refusal(keeper) {
       port.send(refused)
       return
@@ -428,8 +430,8 @@ final class Sessions {
     guard let entry = entries[key], entry.keeper === keeper else { return }
     entries.removeValue(forKey: key)
     keeper.stop()
-    if let config = newest?.keeper.config {
-      Store.shared.setActive(config)
+    if let newest {
+      goOn(with: newest)
     } else {
       Store.shared.recordEnd("permissionMissing")
     }
@@ -475,11 +477,18 @@ final class Sessions {
   /// Stores the settings of the newest session that still runs, or none:
   /// the last one has ended as asked.
   private func restoreActive() {
-    if let config = newest?.keeper.config {
-      Store.shared.setActive(config)
+    if let newest {
+      goOn(with: newest)
     } else {
       Store.shared.recordEnd("stopped")
     }
+  }
+
+  /// Another session has ended, and [entry] is the newest that still runs:
+  /// the tracking after the app has ended uses its settings.
+  private func goOn(with entry: Entry) {
+    Store.shared.setActive(entry.keeper.config)
+    entry.keeper.monitorAgain()
   }
 
   func detach(engine: Int) {
@@ -492,8 +501,7 @@ final class Sessions {
     Delivery.shared.removeReceivers(engine: engine)
     guard removed else { return }
     if let newest {
-      // The tracking after the app has ended uses the newest session left.
-      Store.shared.setActive(newest.keeper.config)
+      goOn(with: newest)
     } else {
       // The isolate is gone while it ran the last session: the tracking goes
       // on without it.
@@ -556,7 +564,7 @@ final class Sessions {
 /// Keeps the app running in the background for one session. Used on
 /// `BackgroundThread` only.
 final class Keeper: NSObject, CLLocationManagerDelegate {
-  private let manager = CLLocationManager()
+  private let manager: CLLocationManager
   private(set) var config: TrackingConfig
   /// `CLBackgroundActivitySession` (iOS 17+) and `CLServiceSession`
   /// (iOS 18+), typed `AnyObject` so that the class builds for iOS 15.
@@ -567,8 +575,9 @@ final class Keeper: NSObject, CLLocationManagerDelegate {
   /// Called when "always" is gone, with location services on.
   var onPermissionLost: (() -> Void)?
 
-  init(config: TrackingConfig) {
+  init(config: TrackingConfig, manager: CLLocationManager) {
     self.config = config
+    self.manager = manager
   }
 
   var authorization: CLAuthorizationStatus { manager.authorizationStatus }
@@ -641,6 +650,13 @@ final class Keeper: NSObject, CLLocationManagerDelegate {
     config.pausesAutomatically = pausesAutomatically
     config.setFilter(maxAccuracy: maxAccuracy, maxAge: maxAge, maxSpeed: maxSpeed)
     configure()
+  }
+
+  /// Asks for the significant changes again after another session has ended:
+  /// iOS keeps one registration for the whole app, and a manager that stops
+  /// ends it for all of them.
+  func monitorAgain() {
+    manager.startMonitoringSignificantLocationChanges()
   }
 
   func stop() {
