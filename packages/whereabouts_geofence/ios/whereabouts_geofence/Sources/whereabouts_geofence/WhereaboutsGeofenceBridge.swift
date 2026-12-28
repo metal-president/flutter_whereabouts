@@ -529,7 +529,9 @@ struct EarlyCrossing {
   let id: String?
   let isEntry: Bool
   let time: Date
-  /// The last position Core Location knew when iOS last reported it.
+  /// When iOS last reported it.
+  private(set) var lastTime: Date
+  /// The last position Core Location knew then.
   private(set) var location: CLLocation?
   /// Of those known when iOS reported it, the one farthest outside of the
   /// region, less its accuracy.
@@ -540,12 +542,14 @@ struct EarlyCrossing {
     self.id = id
     self.isEntry = isEntry
     self.time = time
+    lastTime = time
     self.location = location
     outermost = location
   }
 
-  /// iOS reported it again, and Core Location knew [position] then.
-  mutating func reportedAgain(_ position: CLLocation?) {
+  /// iOS reported it again at [time], and Core Location knew [position] then.
+  mutating func reportedAgain(_ position: CLLocation?, at time: Date) {
+    lastTime = time
     guard let position else { return }
     location = position
     if distanceOutside(position) >= distanceOutside(outermost) { outermost = position }
@@ -830,7 +834,8 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
   /// check, their `generation`, and the exit if it came before the first
   /// unlock. One no longer in it was settled by a
   /// position surely outside, or a later check took its place.
-  private var exitChecks: [String: (number: Int, generation: Int, early: EarlyCrossing?)] = [:]
+  private var exitChecks:
+    [String: (number: Int, generation: Int, early: EarlyCrossing?, told: Date)] = [:]
   private var lastCheck = 0
   /// Regions stopped and started again for an exit held back, until iOS says
   /// that they started: it does not list them meanwhile.
@@ -1073,9 +1078,11 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
       let isKnown = monitored.contains(id) || quiet && !isChosenNow
       if isFresh || !isKnown || !hasRegion(spec) {
         // What comes from now on is a new transition: iOS did not tell what
-        // happened while it was not monitored.
+        // happened while it was not monitored. (Put back after a failed add,
+        // the region of that add told it until now.)
         if store.unreadable { store.geofences[id]?.isNewWhileLocked = true }
-        if spec.enterTime > 0 || spec.exitTime > 0 {
+        let isTold = isRestored && monitored.contains(id)
+        if !isTold, spec.enterTime > 0 || spec.exitTime > 0 {
           store.geofences[id]?.enterTime = 0
           store.geofences[id]?.exitTime = 0
           store.save()
@@ -1264,7 +1271,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     {
       // iOS may report the same one twice in a row: the second time perhaps
       // with a better position.
-      store.early[last].reportedAgain(manager?.location)
+      store.early[last].reportedAgain(manager?.location, at: clock())
     } else {
       if store.early.count >= GeofenceStore.maxEvents { store.early.removeFirst() }
       store.early.append(
@@ -1280,6 +1287,8 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
 
   /// The time and the last known position, of what is handled now.
   private var now: Date { replayed?.time ?? clock() }
+  /// When iOS last told what is handled now.
+  private var toldAt: Date { replayed?.lastTime ?? clock() }
   private var lastLocation: CLLocation? {
     if let replayed { return replayed.location }
     return manager?.location
@@ -1592,13 +1601,18 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     result.spec?.enterTime = 0
     result.spec?.exitTime = 0
     if let reported = new.reported {
-      // For another region, nothing is known then.
-      let isSameRegion = same(old.region, new.region)
-      result.spec?.reported = isSameRegion ? reported : nil
-      if isSameRegion, new.enter, new.isEnterTold || old.reported == "enter" {
-        result.spec?.enterTime = new.enterTime
-      }
-      if isSameRegion, new.exit { result.spec?.exitTime = new.exitTime }
+      let isEnterTold = new.enter && (new.isEnterTold || old.reported == "enter")
+      // For another region, nothing is known then, unless the app got one that
+      // holds for both: an enter of the inner one, or an exit of the outer one.
+      let isKnown =
+        same(old.region, new.region)
+        || (reported == "enter"
+          ? isEnterTold && isIn(new.region, old.region)
+          : new.exit && isIn(old.region, new.region))
+      result.spec?.reported = isKnown ? reported : nil
+      if isKnown, isEnterTold { result.spec?.enterTime = new.enterTime }
+      // (Not of an exit whose check ends with that add.)
+      if isKnown, new.exit, reported == "exit" { result.spec?.exitTime = new.exitTime }
       if reported == "enter" { result.isLeftOut = false }
       // An exit does not answer whether the device is inside: that of another
       // region says nothing about this one.
@@ -1786,9 +1800,11 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
 
   /// Keeps an event and delivers it. [location] is the position that
   /// confirmed it; by default the last position Core Location knows. [time]
-  /// is when it came, if a check that has ended since confirmed it.
+  /// is when it came, if a check that has ended since confirmed it, and [told]
+  /// when iOS told it last, if not now.
   private func record(
-    _ id: String, _ transition: String, location: CLLocation? = nil, time: Date? = nil
+    _ id: String, _ transition: String, location: CLLocation? = nil, time: Date? = nil,
+    told: Date? = nil
   ) {
     var event: [String: Any] = [
       "seq": store.takeSeq(), "id": id, "transition": transition,
@@ -1807,13 +1823,13 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     store.geofences[id]?.reported = transition
     var wasWatched = false
     if transition == "enter" {
-      store.geofences[id]?.enterTime = now.timeIntervalSince1970
+      store.geofences[id]?.enterTime = toldAt.timeIntervalSince1970
       store.geofences[id]?.exitTime = 0
       store.geofences[id]?.isEnterTold = true
     } else {
       wasWatched = needsWatch(id)
       // (With a margin, iOS may report the exit of the other region too.)
-      store.geofences[id]?.exitTime = now.timeIntervalSince1970
+      store.geofences[id]?.exitTime = (told ?? toldAt).timeIntervalSince1970
       store.geofences[id]?.isEnterTold = false
       store.heldExits.remove(id)
       heldLast.removeValue(forKey: id)
@@ -1852,7 +1868,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     }
     lastCheck += 1
     let number = lastCheck
-    exitChecks[spec.id] = (number, spec.generation, early ?? replayed)
+    exitChecks[spec.id] = (number, spec.generation, early ?? replayed, toldAt)
     let time = BackgroundTime()
     requestPosition(kCLLocationAccuracyBest, spec.checkTimeout) {
       [weak self] fix in
@@ -1870,7 +1886,8 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
         let outside = usable.map { current.edge($0) > current.checkMargin } ?? current.reportIfUnknown
         if outside {
           self.record(
-            spec.id, "exit", location: usable ?? check.early?.location, time: check.early?.time)
+            spec.id, "exit", location: usable ?? check.early?.location, time: check.early?.time,
+            told: check.told)
         } else if self.monitored.contains(spec.id), current.reported != "exit" {
           // Otherwise no longer monitored, or the app was told last that the
           // device is outside: nothing to hold back.
@@ -2035,7 +2052,7 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     guard let id = ourId(region), store.geofences[id] != nil else { return }
     store.geofences[id]?.reported = transition
     if transition == "enter" {
-      store.geofences[id]?.enterTime = now.timeIntervalSince1970
+      store.geofences[id]?.enterTime = toldAt.timeIntervalSince1970
       store.geofences[id]?.exitTime = 0
     }
     // The exit held back is over: outside, or inside again.
@@ -2216,6 +2233,18 @@ final class GeofenceService: NSObject, CLLocationManagerDelegate {
     return abs(circle.center.latitude - region.center.latitude) < 1e-5
       && abs(circle.center.longitude - region.center.longitude) < 1e-5
       && (abs(radius - region.radius) < 0.5 || abs(circle.radius - region.radius) < 0.5)
+  }
+
+  /// Whether [inner] lies in [outer], as iOS monitors them.
+  private func isIn(_ inner: CLCircularRegion, _ outer: CLCircularRegion) -> Bool {
+    let limit = manager?.maximumRegionMonitoringDistance ?? 0
+    func radius(_ region: CLCircularRegion) -> Double {
+      limit > 0 ? min(region.radius, limit) : region.radius
+    }
+    let distance = CLLocation(latitude: inner.center.latitude, longitude: inner.center.longitude)
+      .distance(
+        from: CLLocation(latitude: outer.center.latitude, longitude: outer.center.longitude))
+    return distance + radius(inner) <= radius(outer)
   }
 
   private func parse(_ json: String) -> Any? {
