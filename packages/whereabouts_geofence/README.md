@@ -178,7 +178,7 @@ The handler:
   gives the app limited time, so events that come together share it. The
   event is kept until the handler returns, throws, or runs out of time; if
   the app is ended before that, the event comes again. So handle an event
-  twice without harm, for example by checking its `timestamp`;
+  twice without harm: it has the same `id`, `transition` and `timestamp`;
 - reports what it throws to `FlutterError.onError` of its isolate, which
   prints it to the device's log by default, also in release builds. Keep
   positions out of the exceptions: that of an HTTP request, for example,
@@ -433,6 +433,10 @@ void main() {
 - Region monitoring needs the Always authorization and precise location;
   with approximate location iOS turns it off.
 - iOS has no dwell events.
+- iOS often reports the same transition twice. The same one again within
+  5 minutes, with no opposite one in between, is not reported: when the device
+  comes back and leaves again within that time and iOS misses the enter, the
+  second exit does not come.
 - When the app is not running, iOS launches it in the background for an
   event, and gives it about 10 seconds (the package asks for more time
   while the handler runs). No Flutter engine of the app's UI starts then:
